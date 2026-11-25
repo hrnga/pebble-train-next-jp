@@ -1,0 +1,6 @@
+build/
+.lock-waf*
+*.pbw
+node_modules/
+test/c_host/harness
+test/c_host/harness_s

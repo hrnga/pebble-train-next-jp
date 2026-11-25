@@ -1,0 +1,86 @@
+{
+  "name": "pebble_train_next_watch",
+  "author": "jumper",
+  "version": "0.3.2",
+  "keywords": [
+    "pebble-app"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Train Next JP",
+    "uuid": "d4d322f6-9b11-49d6-8059-290b35edd045",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "aplite",
+      "basalt",
+      "diorite",
+      "flint",
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "capabilities": [
+      "configurable",
+      "location"
+    ],
+    "messageKeys": [
+      "UP_DEPS",
+      "DOWN_DEPS",
+      "STATUS",
+      "FETCHED_AGO_SEC",
+      "STATION_NAME",
+      "UP_FLAGS",
+      "DOWN_FLAGS",
+      "SHOW_AFTER_NEXT",
+      "REQ_REFRESH",
+      "UP_MARK",
+      "DOWN_MARK",
+      "REFRESH_MIN",
+      "ALERT_MIN",
+      "LANG"
+    ],
+    "resources": {
+      "media": [
+        {
+          "type": "font",
+          "name": "MARKER_28",
+          "file": "fonts/DejaVuSans-Bold.ttf",
+          "characterRegex": "[⬆⬇↺↻]"
+        },
+        {
+          "type": "font",
+          "name": "MARKER_36",
+          "file": "fonts/DejaVuSans-Bold.ttf",
+          "characterRegex": "[⬆⬇↺↻]"
+        },
+        {
+          "type": "font",
+          "name": "MARKER_44",
+          "file": "fonts/DejaVuSans-Bold.ttf",
+          "characterRegex": "[⬆⬇↺↻]"
+        },
+        {
+          "type": "font",
+          "name": "CLK_30",
+          "file": "fonts/ArchivoNarrow-Bold.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLK_34",
+          "file": "fonts/ArchivoNarrow-Bold.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "bitmap",
+          "name": "MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        }
+      ]
+    }
+  }
+}
