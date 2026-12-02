@@ -565,6 +565,36 @@ function markEnTried(id, nowMs) {
   } catch (e) { /* 任意機能 */ }
 }
 
+/**
+ * 登録駅の方面名を ODPT から求めて dirs に書き込む（v3.3 5.2「既存駅の補完」）。
+ * callback(changed, failed)。changed = 名前を書き込んだ。
+ */
+function fetchDirNames(station, callback) {
+  var directions = require('./directions');
+  var tn = station.tokenName || cfg.TOKEN_NAME;
+  if (!hasToken(tn)) { callback(false, true); return; }
+  var get = function(endpoint, params, cb) { apiGet(endpoint, params, cb, { tokenName: tn }); };
+  directions.resolveDirNames(get, station, station.dirs, null, function(res, failed) {
+    callback(directions.applyDirNames(station.dirs, res), failed);
+  });
+}
+
+/** 方面名の補完を試した駅（id → 時刻 ms）。失敗した駅は 24 時間は再試行しない（v3.3） */
+var DN_TRIED_KEY = 'stations:dnTried';
+function dnTriedRecently(id, nowMs) {
+  try {
+    var m = JSON.parse(localStorage.getItem(DN_TRIED_KEY) || '{}');
+    return typeof m[id] === 'number' && nowMs - m[id] < EN_RETRY_MS;
+  } catch (e) { return false; }
+}
+function markDnTried(id, nowMs) {
+  try {
+    var m = JSON.parse(localStorage.getItem(DN_TRIED_KEY) || '{}');
+    m[id] = nowMs;
+    localStorage.setItem(DN_TRIED_KEY, JSON.stringify(m));
+  } catch (e) { /* 任意機能 */ }
+}
+
 /** 指定した駅の時刻表キャッシュを削除する（駅を削除したとき） */
 function clearStationCache(stationId) {
   try {
@@ -593,6 +623,11 @@ module.exports = {
   fetchEnglishNames: fetchEnglishNames,
   enTriedRecently:   enTriedRecently,
   markEnTried:       markEnTried,
+  fetchDirNames:     fetchDirNames,
+  dnTriedRecently:   dnTriedRecently,
+  markDnTried:       markDnTried,
+  DN_TRIED_KEY:      DN_TRIED_KEY,
+  EN_TRIED_KEY:      EN_TRIED_KEY,
   /* 内部（テスト用に公開） */
   apiGet:              apiGet,
   redactUrl:           redactUrl,

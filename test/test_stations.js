@@ -25,7 +25,7 @@ function t(name, fn) {
 function eq(a, b, m) { var x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) { throw new Error((m || '') + ' expected ' + y + ' got ' + x); } }
 function ok(v, m) { if (!v) { throw new Error(m || 'expected truthy'); } }
 
-var DIRS = [{ id: 'odpt.RailDirection:Inbound', mark: 0 }, { id: 'odpt.RailDirection:Outbound', mark: 1 }];
+var DIRS = [{ id: 'odpt.RailDirection:Inbound', mark: 0, o: 0 }, { id: 'odpt.RailDirection:Outbound', mark: 1, o: 1 }];   // v3.3: o は必須
 function mk(id, lat, lon, extra) {
   var s = { id: id, nameJa: id.split('.').pop(), railwayId: 'odpt.Railway:X.Y', railwayJa: 'Y線', operatorId: 'odpt.Operator:X',
             tokenName: 'DefaultApplication', lat: lat, lon: lon, coordSource: 'api', dirs: DIRS };
@@ -130,21 +130,21 @@ t('最短+150m の外なら上位でも選ばない', function() {
 console.log('--- 方面の割り当て ---');
 var I = 'odpt.RailDirection:Inbound', O = 'odpt.RailDirection:Outbound', IN = 'odpt.RailDirection:InnerLoop', OU = 'odpt.RailDirection:OuterLoop';
 t('Inbound=上段⬆ / Outbound=下段⬇（見つかる順に関係なく）', function() {
-  eq(dirs.assign([O, I]).dirs, [{ id: I, mark: 0 }, { id: O, mark: 1 }]);
+  eq(dirs.assign([O, I]).dirs, [{ id: I, mark: 0, o: 0 }, { id: O, mark: 1, o: 1 }]);   // v3.3: o = 登録時の段
 });
 t('山手線: 内回り=上段↺ / 外回り=下段↻', function() {
-  eq(dirs.assign([OU, IN]).dirs, [{ id: IN, mark: 2 }, { id: OU, mark: 3 }]);
+  eq(dirs.assign([OU, IN]).dirs, [{ id: IN, mark: 2, o: 0 }, { id: OU, mark: 3, o: 1 }]);
 });
 t('末尾一致（事業者プレフィクス付き）も判定する', function() {
   eq(dirs.assign(['odpt.RailDirection:JR-East.InnerLoop', 'odpt.RailDirection:JR-East.OuterLoop']).dirs[0].mark, 2);
 });
 t('未知の ID は見つかった順に上段・下段（段に追従して⬆⬇）', function() {
   eq(dirs.assign(['odpt.RailDirection:X', 'odpt.RailDirection:Y']).dirs,
-     [{ id: 'odpt.RailDirection:X', mark: 0 }, { id: 'odpt.RailDirection:Y', mark: 1 }]);
+     [{ id: 'odpt.RailDirection:X', mark: 0, o: 0 }, { id: 'odpt.RailDirection:Y', mark: 1, o: 1 }]);
 });
 t('1 方面のみ → もう一方は null（NODIR）', function() {
-  eq(dirs.assign([O]).dirs, [null, { id: O, mark: 1 }]);
-  eq(dirs.assign([I]).dirs, [{ id: I, mark: 0 }, null]);
+  eq(dirs.assign([O]).dirs, [null, { id: O, mark: 1, o: 1 }]);
+  eq(dirs.assign([I]).dirs, [{ id: I, mark: 0, o: 0 }, null]);
 });
 t('3 方面以上 → needsChoice、候補を返す', function() {
   var a = dirs.assign([I, O, 'odpt.RailDirection:Z']);
@@ -156,8 +156,8 @@ t('上下入替: ⬆⬇は段に追従、↺↻は方面に固定', function() {
   eq(dirs.swap([{ id: I, mark: 0 }, null]), [null, { id: I, mark: 1 }]);
 });
 t('fromChoice で選んだ 2 方面から dirs を作る', function() {
-  eq(dirs.fromChoice(O, 'odpt.RailDirection:Z'), [{ id: O, mark: 0 }, { id: 'odpt.RailDirection:Z', mark: 1 }]);
-  eq(dirs.fromChoice(I, null), [{ id: I, mark: 0 }, null]);
+  eq(dirs.fromChoice(O, 'odpt.RailDirection:Z'), [{ id: O, mark: 0, o: 0 }, { id: 'odpt.RailDirection:Z', mark: 1, o: 1 }]);
+  eq(dirs.fromChoice(I, null), [{ id: I, mark: 0, o: 0 }, null]);
 });
 
 console.log('\n=== ' + pass + ' passed, ' + fail + ' failed ===');

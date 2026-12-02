@@ -1,5 +1,14 @@
 # Changelog / 変更履歴
 
+## v0.3.3
+- **Direction names on the watch**: a small "for Shinjuku" / 「新宿方面」 label above each arrow, made from the line's terminal station (or the most frequent destination). Falls back to the short form or hides itself when it does not fit; can be turned off in Display, and edited per station. / 時計の矢印の上に方面名（「新宿方面」など）を表示。路線の終点（なければ最も多い行先）から自動で作成。入らないときは短い表記→非表示。設定でオフ・駅ごとに書き換え可能。
+- **Swap is now visible**: in the settings page each station shows two lines (arrow + direction name) and "(swapped)"; a new **Restore** button returns to the registered order. Arrows stay ⬆ top / ⬇ bottom; loop lines (↺ ↻) work as before. / 上下入れ替えが分かるように、設定画面で矢印と方面名を 2 行で表示し「（入れ替え中）」を表示。「元に戻す」ボタンを追加。
+- **Map zoom**: + / − buttons switch the registration map between three levels (z17 / z16 / z15). / 駅登録の地図を 3 段階（z17・z16・z15）で切り替え。
+- **Partial-match station search**: e.g. 「新宿」 also finds 西新宿 and 新宿三丁目; の／ノ, ヶ／ケ and similar spellings are treated alike. The ODPT station list is downloaded on the first search, reduced to names only and kept on the phone for 21 days (deleted when the token changes, or from the API screen). / 駅名の部分一致検索（例: 「新宿」で 西新宿・新宿三丁目）。の／ノ・ヶ／ケなどの表記の違いを吸収。駅一覧は初回の検索時に取得し、名前だけに縮めてスマホに 21 日保存（トークン変更時・API 画面のボタンで削除）。
+- **TIPS** on the top page: launching with a long press (Quick Launch) and using two or more lines at one station. / トップ画面に TIPS（長押しで起動・同じ駅で 2 路線以上を使う方法）。
+- Watch: the "min / 分" unit on the left cell is now at the lower right of the number on all platforms; on 144x168 watches the "Next / 次" heading is hidden while a direction name is shown above the top arrow. Inbox 320 → 400 bytes. / 左セルの「分」を数字の右下へ。小画面では方面名を出すとき見出し「次」を消す。
+- Data: each direction now records its registered row (`o`). Stations saved by v0.3.2 are converted once on first load; for lines without Inbound/Outbound (e.g. Northbound/Southbound) the order at that time becomes the default. / 方面ごとに登録時の段（`o`）を記録。v0.3.2 の登録駅は初回読み込み時に 1 回だけ変換（北行・南行などは変換時の並びが既定）。
+
 ## v0.3.2
 - **Settings map fixed**: the OpenStreetMap embed rendered blank in the Pebble app, so it now uses GSI (国土地理院) map tiles. / 設定画面の地図を国土地理院タイルに変更（OSM 埋め込みが白紙になる不具合の修正）。
 - **English station search**: case-insensitive input (normalized to `Tokyo`, `Shin-Osaka` …), with fallback spellings. / 英語の駅検索で大文字・小文字を問わず検索。

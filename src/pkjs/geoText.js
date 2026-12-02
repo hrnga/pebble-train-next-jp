@@ -1,6 +1,7 @@
 /**
- * 地図タイルの計算と、英語の駅名検索の入力整形（v3.2）
- * 差分仕様書 v3.2 3.1（地図）・3.2（英語検索）
+ * 地図タイルの計算と、英語の駅名検索の入力整形（v3.2）、駅索引の部分一致（v3.3）
+ * 差分仕様書 v3.2 3.1（地図）・3.2（英語検索） / v3.3 3 章（部分一致）
+ * 日本語の文字はテストの都合で \u エスケープで書く（ソースに日本語の文字列リテラルを置かない）。
  *
  * ⚠️ ここの関数は configPage.js が String(fn) で設定ページ（WebView）へ前置きする。
  *    外部変数・require に依存しない（各関数の中で完結させる）。ES5 のみ。
@@ -64,4 +65,71 @@ function enVariants(q) {
   return out;
 }
 
-module.exports = { tileLayout: tileLayout, normalizeEn: normalizeEn, enVariants: enVariants };
+/**
+ * 日本語の駅名の比較用の形（v3.3 3.2）: ひらがな→カタカナ、之→ノ（の はカタカナ化で ノ）、
+ * ヶ・ガ（が）→ケ、ヱ→エ、全角英数→半角、空白・中黒・末尾の「駅」を除き、英字は小文字。
+ */
+function normJa(q) {
+  var s = String(q === null || q === undefined ? '' : q);
+  s = s.replace(/[！-～]/g, function(c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
+  s = s.replace(/[ぁ-ゖ]/g, function(c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); });
+  s = s.replace(/\u4E4B/g, '\u30CE').replace(/[\u30F6\u30AC]/g, '\u30B1').replace(/\u30F1/g, '\u30A8');
+  s = s.replace(/[\s　・･]/g, '').replace(/駅$/, '');
+  return s.toLowerCase();
+}
+
+/** 英語の駅名の比較用の形: 長音記号を外し、小文字にして、空白・ハイフン・記号を除く（ochanomizu で Shin-ochanomizu も当たる） */
+function normEnKey(q) {
+  var s = String(q === null || q === undefined ? '' : q);
+  var m = { 'ā': 'a', 'ī': 'i', 'ū': 'u', 'ē': 'e', 'ō': 'o',
+            'Ā': 'a', 'Ī': 'i', 'Ū': 'u', 'Ē': 'e', 'Ō': 'o' };
+  s = s.replace(/[Ā-ū]/g, function(c) { return m[c] || c; });
+  s = s.toLowerCase().replace(/\s+(station|sta\.?|stn\.?)$/, '');
+  return s.replace(/[\s\-‐-―'’.()]/g, '');
+}
+
+/**
+ * ODPT の駅一覧（odpt:Station.json のダンプ）を、部分一致に使う索引に縮める。
+ * 1 駅 = [駅 ID, 日本語名, 英語名, 路線 ID, 事業者 ID]。座標などは持たない（生データは呼ぶ側で捨てる）。
+ */
+function buildStationIndex(dump) {
+  var out = [];
+  for (var i = 0; i < (dump || []).length; i++) {
+    var d = dump[i];
+    if (!d || typeof d['owl:sameAs'] !== 'string') { continue; }
+    var t = d['odpt:stationTitle'] || {};
+    var ja = d['dc:title'] || t.ja || '';
+    if (!ja) { continue; }
+    out.push([d['owl:sameAs'], ja, (typeof t.en === 'string') ? t.en : '', d['odpt:railway'] || '', d['odpt:operator'] || '']);
+  }
+  return out;
+}
+
+/**
+ * 索引から部分一致で探す。en = 英語の入力か。
+ * 順位: 0 完全一致・1 前方一致・2 後方一致・3 途中一致。同じ順位は駅名の短い順。
+ * 部分一致は日本語 1 文字以上、英語 3 文字以上（英語 1〜2 文字は完全一致のみ）。
+ * @returns {Array<{e:Array, rank:number}>}
+ */
+function matchIndex(idx, q, en) {
+  var key = en ? normEnKey(q) : normJa(q);
+  var out = [];
+  if (!key) { return out; }
+  var partial = en ? key.length >= 3 : key.length >= 1;
+  for (var i = 0; i < (idx || []).length; i++) {
+    var e = idx[i];
+    var name = en ? normEnKey(e[2]) : normJa(e[1]);
+    if (!name) { continue; }
+    var p = name.indexOf(key), rank = -1;
+    if (name === key) { rank = 0; }
+    else if (partial && p === 0) { rank = 1; }
+    else if (partial && p > 0 && p === name.length - key.length) { rank = 2; }
+    else if (partial && p > 0) { rank = 3; }
+    if (rank >= 0) { out.push({ e: e, rank: rank, len: name.length }); }
+  }
+  out.sort(function(a, b) { return (a.rank - b.rank) || (a.len - b.len); });
+  return out;
+}
+
+module.exports = { tileLayout: tileLayout, normalizeEn: normalizeEn, enVariants: enVariants,
+                   normJa: normJa, normEnKey: normEnKey, buildStationIndex: buildStationIndex, matchIndex: matchIndex };

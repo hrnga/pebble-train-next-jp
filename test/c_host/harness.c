@@ -31,7 +31,7 @@ void text_layer_set_text_alignment(TextLayer*t,GTextAlignment a){(void)t;(void)a
 void text_layer_set_overflow_mode(TextLayer*t,GTextOverflowMode m){(void)t;(void)m;}
 Layer *layer_create(GRect r){Layer*l=calloc(1,sizeof*l);l->f=r;return l;}
 void layer_destroy(Layer*l){free(l);} void layer_add_child(Layer*a,Layer*b){(void)a;(void)b;}
-void layer_set_hidden(Layer*l,bool h){l->hidden=h;} void layer_set_frame(Layer*l,GRect r){l->f=r;}
+void layer_set_hidden(Layer*l,bool h){l->hidden=h;} bool layer_get_hidden(const Layer*l){return l->hidden;} void layer_set_frame(Layer*l,GRect r){l->f=r;}
 GRect layer_get_bounds(const Layer*l){return l->f;}
 void layer_set_update_proc(Layer*l,void(*p)(Layer*,GContext*)){(void)l;(void)p;}
 void graphics_context_set_fill_color(GContext*c,GColor g){(void)c;(void)g;}
@@ -415,7 +415,8 @@ int main(void){
     expect("1 桁: Outer(CW)",T(s_arrow_sub_layer[0]),"Outer(CW)"); expect("1 桁: Inner(CCW)",T(s_arrow_sub_layer[1]),"Inner(CCW)");
     recv("17",0,"15",0,0,1);
     msg.n=0; addi(MESSAGE_KEY_UP_MARK,3); addi(MESSAGE_KEY_DOWN_MARK,2); prv_appmsg_received(&msg,NULL);
-    expect("2 桁: Outer",T(s_arrow_sub_layer[0]),"Outer"); expect("2 桁: Inner",T(s_arrow_sub_layer[1]),"Inner");
+    /* v3.3: 文字は矢印の上の段に出すため、数字の桁数では短くならない（左セルの幅で判定） */
+    expect("2 桁: Outer(CW)（v3.3 矢印の上）",T(s_arrow_sub_layer[0]),"Outer(CW)"); expect("2 桁: Inner(CCW)（v3.3 矢印の上）",T(s_arrow_sub_layer[1]),"Inner(CCW)");
   }
   g_real=0; g_cw=30; msg.n=0; addi(MESSAGE_KEY_UP_MARK,3); prv_appmsg_received(&msg,NULL);
   expect("極端に狭い: 文字なし（記号だけ）",T(s_arrow_sub_layer[0]),"<hidden>"); expect("記号は残る",T(s_arrow_layer[0]),"\xE2\x86\xBB");
@@ -499,6 +500,57 @@ int main(void){
   msg.n=0; addi(MESSAGE_KEY_LANG,1); prv_appmsg_received(&msg,NULL); expect("画面が閉じていても LANG を安全に受信",YN(s_lang==LANG_EN),"y");
   s_lang=LANG_JA; s_font_clk=0;
 
+
+  printf("--- v3.3 方面名（矢印の上・長い→短い→なし・「分」は右下・小画面は見出し「次」を消す） ---\n");
+  {
+    s_lang=LANG_JA; s_font_arrow=0; s_font_lnum=0; s_font_unit=0; s_font_head=0; g_cw=7; g_real=1;
+    #define DN(u,d) do{ msg.n=0; adds(MESSAGE_KEY_UP_DIR_NAME,u); adds(MESSAGE_KEY_DOWN_DIR_NAME,d); addi(MESSAGE_KEY_UP_MARK,0); addi(MESSAGE_KEY_DOWN_MARK,1); prv_appmsg_received(&msg,NULL); }while(0)
+    recv("7",0,"12",0,0,1);
+    DN("新宿方面\n新宿","高尾方面\n高尾");
+    expect("受信: 長い表記",s_dn[0][0],"新宿方面"); expect("受信: 短い表記",s_dn[0][1],"新宿");
+    expect("上段: 長い表記を出す",T(s_arrow_sub_layer[0]),"新宿方面"); expect("下段: 長い表記を出す",T(s_arrow_sub_layer[1]),"高尾方面");
+    for(int d=0;d<2;d++){ char nm[64];
+      snprintf(nm,64,"段%d: 方面名は矢印より上",d); expect(nm,YN(s_arrow_sub_layer[d]->l.f.origin.y+s_arrow_sub_layer[d]->l.f.size.h<=s_arrow_layer[d]->l.f.origin.y+12),"y");
+      snprintf(nm,64,"段%d: 右端は区切り線の手前",d); expect(nm,YN(s_arrow_sub_layer[d]->l.f.origin.x+s_arrow_sub_layer[d]->l.f.size.w<=DIVIDER_X+2),"y");
+      snprintf(nm,64,"段%d: 「分」は数字の右下（下端が数字の下端より上）",d);
+      expect(nm,YN(s_l_unit_layer[d]->l.f.origin.y>s_l_num_layer[d]->l.f.origin.y && s_l_unit_layer[d]->l.f.origin.y+s_l_unit_layer[d]->l.f.size.h<=s_l_num_layer[d]->l.f.origin.y+s_l_num_layer[d]->l.f.size.h),"y");
+      snprintf(nm,64,"段%d: 方面名と「分」が重ならない",d);
+      expect(nm,YN(s_arrow_sub_layer[d]->l.f.origin.y+s_arrow_sub_layer[d]->l.f.size.h<=s_l_unit_layer[d]->l.f.origin.y),"y"); }
+    expect("下段の方面名は上段の数字より下",YN(s_arrow_sub_layer[1]->l.f.origin.y>=s_l_num_layer[0]->l.f.origin.y+s_l_num_layer[0]->l.f.size.h-12),"y");
+    if(SMALL_SCREEN){ expect("小画面: 方面名を出すと見出し「次」は消える",T(s_head_next_layer),"<hidden>"); expect("小画面: 「その次」は残る",YN(!s_head_after_layer->l.hidden),"y"); }
+    else { expect("emery: 見出し「次」は残る",YN(!s_head_next_layer->l.hidden),"y");
+           expect("emery: 方面名は見出しの下",YN(s_arrow_sub_layer[0]->l.f.origin.y>=s_head_next_layer->l.f.origin.y+s_head_next_layer->l.f.size.h-2),"y"); }
+    /* 長い → 短い → なし */
+    DN("元町・中華街方面\n元町・中華街","和光市方面\n和光市");
+    g_real=0; g_cw=12; prv_render_all(time(NULL));
+    { int w=prv_text_w("元町・中華街方面",fonts_get_system_font(FONT_KEY_GOTHIC_14)), ws=prv_text_w("元町・中華街",fonts_get_system_font(FONT_KEY_GOTHIC_14));
+      int lim=DIVIDER_X-3;
+      const char*want=(ARROW_X+w+ARROW_GAP<=lim)?"元町・中華街方面":(ARROW_X+ws+ARROW_GAP<=lim)?"元町・中華街":"<hidden>";
+      expect("入る最初の表記（長い→短い→なし）",T(s_arrow_sub_layer[0]),want); }
+    g_cw=40; prv_render_all(time(NULL));
+    expect("極端に狭い: 方面名なし（矢印は残る）",T(s_arrow_sub_layer[1]),"<hidden>"); expect("矢印は残る",YN(!s_arrow_layer[1]->l.hidden),"y");
+    g_real=1; g_cw=7;
+    /* 空文字 = 出さない（オフ・名前なし）。小画面でも見出し「次」が戻る */
+    DN("","");
+    expect("空文字: 方面名なし",T(s_arrow_sub_layer[0]),"<hidden>");
+    expect("空文字: 見出し「次」を出す",YN(!s_head_next_layer->l.hidden),"y");
+    /* 環状線: 名前がなければ従来の 内回り/外回り（矢印の上） */
+    msg.n=0; adds(MESSAGE_KEY_UP_DIR_NAME,""); adds(MESSAGE_KEY_DOWN_DIR_NAME,""); addi(MESSAGE_KEY_UP_MARK,2); addi(MESSAGE_KEY_DOWN_MARK,3); prv_appmsg_received(&msg,NULL);
+    expect("環状線・名前なし: 内回り",T(s_arrow_sub_layer[0]),"内回り");
+    msg.n=0; adds(MESSAGE_KEY_UP_DIR_NAME,"新宿・池袋方面\n新宿・池袋"); prv_appmsg_received(&msg,NULL);
+    expect("環状線・書き換えた名前を優先",T(s_arrow_sub_layer[0]),"新宿・池袋方面");
+    /* 欠落時は前の値を保つ（STATUS だけの通知で消えない） */
+    msg.n=0; addi(MESSAGE_KEY_STATUS,0); prv_appmsg_received(&msg,NULL);
+    expect("欠落: 前の値を保つ",s_dn[0][0],"新宿・池袋方面");
+    /* UTF-8 の途中で切らない（39 バイトに収める） */
+    msg.n=0; adds(MESSAGE_KEY_UP_DIR_NAME,"あいうえおかきくけこさしすせそ\nあ"); prv_appmsg_received(&msg,NULL);
+    expect("長すぎる名前は文字の境目で切る（13 文字 = 39 バイト）",s_dn[0][0],"あいうえおかきくけこさしす");
+    /* 「その次」オフ: 画面の右端まで使える */
+    DN("新宿方面\n新宿","高尾方面\n高尾"); recv("7",0,"12",0,0,0);
+    expect("「その次」オフでも方面名を出す",T(s_arrow_sub_layer[0]),"新宿方面");
+    expect("「その次」オフ: 右端は画面内",YN(s_arrow_sub_layer[0]->l.f.origin.x+s_arrow_sub_layer[0]->l.f.size.w<=SCREEN_W),"y");
+    recv("7",0,"12",0,0,1); DN("",""); g_real=0; g_cw=14;
+  }
   printf("--- v3.0 小画面用の座標がハードコードされていない（定数だけ参照） ---\n");
   expect("矢印の左端は ARROW_X",YN(s_arrow_layer[0]->l.f.origin.x==ARROW_X||s_arrow_layer[0]->l.f.origin.x==0),"y");
   expect("区切り線の x は DIVIDER_X",YN(s_divider_layer->f.origin.x==DIVIDER_X),"y");

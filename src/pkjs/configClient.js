@@ -21,7 +21,9 @@
 
 /* global module, document, window, navigator, location, XMLHttpRequest, setTimeout, clearTimeout,
           haversineMeters, findBlocker, findShadowed, validateList, parseImport, assign, swap, fromChoice, markFor,
-          tr, resolveLang, trErr, STR, ERR_EN, tileLayout, normalizeEn, enVariants */
+          tr, resolveLang, trErr, STR, ERR_EN, tileLayout, normalizeEn, enVariants,
+          isDefault, defaultOf, dirLabel, dirNameRows, resolveDirNames, applyDirNames, genericDirName,
+          buildStationIndex, matchIndex, normJa, normEnKey, utf8Len */
 
 function clientMain(D) {
   var CFG = D.cfg;
@@ -48,7 +50,12 @@ function clientMain(D) {
     add: null,
     baseSrc: {},     /* 基準座標を持たなかった駅の、最初に動かす前の coordSource（基準に戻したときに復元） */
     mapTimers: {},   /* 駅ごとの地図更新デバウンス */
-    enBusy: false    /* 英語名の補完中 */
+    enBusy: false,   /* 英語名の補完中 */
+    dirName: D.dirName !== false,   /* 時計に方面名を出す（v3.3） */
+    mapZ: {},        /* 地図の縮尺（キーごと。17/16/15。保存しない。v3.3） */
+    idx: {},         /* 駅索引（トークン名称ごと。この画面の中だけの写し。v3.3） */
+    dnEdit: -1,      /* 方面名を編集している駅の番号（-1 = なし） */
+    dnBusy: false    /* 方面名の補完中 */
   };
   var M_PER_DEG = 111320;   /* 緯度 1 度 ≒ 111,320 m */
   var NUDGE_MAX_M = 1000;   /* 基準から動かせる上限 */
@@ -75,10 +82,19 @@ function clientMain(D) {
     return en || st.railwayJa || (st.railwayId ? String(st.railwayId).split(':').pop() : '');
   }
   function markText(m) { return T(['markUp', 'markDown', 'markInner', 'markOuter'][m] || 'markUp'); }
-  function dirText(dirs) {
-    var t = [];
-    for (var i = 0; i < 2; i++) { t.push(dirs[i] ? markText(dirs[i].mark) : T('dirNone')); }
-    return T('dirText', { a: t[0], b: t[1] });
+  /** 方面の 1 行（v3.3）。例: 「上段 ⬆ 新宿方面（入れ替え中）」「下段 なし」 */
+  function dirRowText(dirs, r) {
+    var d = dirs[r];
+    var t = T(r === 0 ? 'rowTop' : 'rowBottom') + ' ';
+    if (!d) { return t + T('dirNone'); }
+    var l = dirLabel(d, S.lang);
+    t += markText(d.mark) + (l ? ' ' + l.long : '');
+    if (r === 0 && !isDefault(dirs)) { t += T('swapped'); }
+    return t;
+  }
+  /** 方面の 2 行（矢印と方面名。入れ替え中は「（入れ替え中）」） */
+  function dirLinesHtml(dirs) {
+    return '<div class="m dl">' + esc(dirRowText(dirs, 0)) + '</div><div class="m dl">' + esc(dirRowText(dirs, 1)) + '</div>';
   }
   function hasLoop(dirs) {
     for (var i = 0; i < 2; i++) { if (dirs[i] && (dirs[i].mark === 2 || dirs[i].mark === 3)) { return true; } }
@@ -87,15 +103,16 @@ function clientMain(D) {
   function errText(m) { return trErr(STR, ERR_EN, S.lang, m); }
   /** 地図タイルの URL（国土地理院の標準地図。差分仕様書 v3.2 3.1。OSM の埋め込みは Pebble アプリの制限で白紙になるため使わない） */
   var TILE_URL = 'https://cyberjapandata.gsi.go.jp/xyz/std/';
-  var MAP_Z = 17;
-  function tileSrc(t) { return TILE_URL + MAP_Z + '/' + t.x + '/' + t.y + '.png'; }
+  var MAP_Z = 17, MAP_Z_MIN = 15;   /* 縮尺 1/3 = z17（既定）、2/3 = z16、3/3 = z15（v3.3 2 章） */
+  function tileSrc(t, z) { return TILE_URL + z + '/' + t.x + '/' + t.y + '.png'; }
+  function zoomOf(key) { var z = S.mapZ[key]; return (z >= MAP_Z_MIN && z <= MAP_Z) ? z : MAP_Z; }
   function distText(lat, lon) {
     if (!S.here) { return ''; }
     var m = haversineMeters(S.here.lat, S.here.lon, lat, lon);
     return m >= 1000 ? T('distKm', { n: Math.round(m / 100) / 10 }) : T('distM', { n: Math.round(m) });
   }
 
-  function http(base, endpoint, params, tokenName, cb) {
+  function http(base, endpoint, params, tokenName, cb, timeoutMs) {
     var q = [];
     for (var k in params) {
       if (Object.prototype.hasOwnProperty.call(params, k)) { q.push(encodeURIComponent(k) + '=' + encodeURIComponent(params[k])); }
@@ -105,7 +122,7 @@ function clientMain(D) {
     var done = false;
     function fin(err, data) { if (done) { return; } done = true; cb(err, data); }
     xhr.open('GET', base + '/' + endpoint + '?' + q.join('&'), true);
-    xhr.timeout = 20000;
+    xhr.timeout = timeoutMs || 20000;
     xhr.onload = function() {
       if (xhr.status !== 200) { fin('HTTP ' + xhr.status); return; }
       try { fin(null, JSON.parse(xhr.responseText)); } catch (e) { fin(T('errParse')); }
@@ -155,6 +172,7 @@ function clientMain(D) {
     if (name === 'top') { renderTop(); }
     if (name === 'stations') { renderStations(); }
     if (name === 'maint') { renderMaint(); }
+    if (name === 'api') { renderIdx(); }
     window.scrollTo(0, 0);
   }
 
@@ -186,7 +204,7 @@ function clientMain(D) {
       var st = S.stations[i];
       h += '<div class="card"><div class="t">' + (i + 1) + '. ' + esc(stName(st)) + '</div>' +
         '<div class="m">' + esc(railLabel(st)) + '　' + (st.coordSource === 'manual' ? T('coordManual') : T('coordApi')) + '</div>' +
-        '<div class="m">' + esc(dirText(st.dirs)) + '</div>' +
+        '<div id="dl' + i + '">' + dirLinesHtml(st.dirs) + '</div>' +
         '<div class="m"><label><input type="checkbox" class="shl" data-i="' + i + '"' + (st.showLine === true ? ' checked' : '') +
         (st.railwayJa ? '' : ' disabled') + '> ' + T('showLine') + (st.railwayJa ? '' : '　' + T('showLineNone')) + '</label></div>';
       if (S.delAsk === i) {
@@ -199,10 +217,13 @@ function clientMain(D) {
       if (shMap[i]) {
         h += '<div class="warnbox">' + T('shadow', { by: esc(stName(S.stations[shMap[i].byIndex])), m: Math.round(shMap[i].distanceM) }) + '</div>';
       }
+      if (S.dnEdit === i) { h += dnEditHtml(st, i); }
       h += '<div class="btns">' +
         '<button class="sm" data-a="up" data-i="' + i + '"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
         '<button class="sm" data-a="down" data-i="' + i + '"' + (i === S.stations.length - 1 ? ' disabled' : '') + '>↓</button>' +
         '<button class="sm" data-a="swap" data-i="' + i + '">' + T('swap') + '</button>' +
+        '<button class="sm" data-a="restore" data-i="' + i + '"' + (isDefault(st.dirs) ? ' disabled' : '') + '>' + T('restore') + '</button>' +
+        '<button class="sm" data-a="dnedit" data-i="' + i + '">' + T('dnEdit') + '</button>' +
         '<button class="sm" id="mbtn' + i + '" data-a="map" data-i="' + i + '">' + T('mapOpen') + '</button>' +
         '<button class="sm del" data-a="del" data-i="' + i + '">' + T('del') + '</button></div>' +
         '<div class="mapbox" id="mb' + i + '" style="display:none"></div></div>';
@@ -337,7 +358,7 @@ function clientMain(D) {
     S.mapTimers[k] = setTimeout(function() {
       S.mapTimers[k] = null;
       var box = $('osm' + k);
-      if (box && hasNum(P.rec.lat) && hasNum(P.rec.lon)) { showMap(box, P.rec.lat, P.rec.lon); }
+      if (box && hasNum(P.rec.lat) && hasNum(P.rec.lon)) { showMap(box, P); }
     }, 400);
   }
 
@@ -385,9 +406,13 @@ function clientMain(D) {
       padHtml(P);
   }
 
-  /** 地図: 中心の座標のまわり 3×3 枚のタイル画像を並べ、中央にピンを重ねる（iframe・Worker・WebGL は使わない） */
-  function showMap(box, lat, lon) {
-    var L = tileLayout(lat, lon, MAP_Z, box.clientWidth || 340, 220);
+  /**
+   * 地図: 中心の座標のまわり 3×3 枚のタイル画像を並べ、中央にピンを重ねる（iframe・Worker・WebGL は使わない）。
+   * v3.3: 右上の「＋」「−」で縮尺を z17・z16・z15 に切り替える（その場で組み直す）。
+   */
+  function showMap(box, P) {
+    var lat = P.rec.lat, lon = P.rec.lon, z = zoomOf(P.key);
+    var L = tileLayout(lat, lon, z, box.clientWidth || 340, 220);
     box.innerHTML = '';
     var frame = document.createElement('div');
     frame.className = 'mapf';
@@ -407,17 +432,31 @@ function clientMain(D) {
         failed++;
         if (failed >= L.tiles.length) { fail.style.display = 'flex'; }   /* 全部読めないときだけ案内（一部は灰色のまま） */
       });
-      img.src = tileSrc(t);
+      img.src = tileSrc(t, z);
       frame.appendChild(img);
     }
     var pin = document.createElement('div');
     pin.className = 'mappin';
     frame.appendChild(pin);
     frame.appendChild(fail);
+    var zb = document.createElement('div');
+    zb.className = 'mapzoom';
+    var zbtn = function(label, dz, disabled) {
+      var b = document.createElement('button');
+      b.className = 'mz';
+      b.setAttribute('data-z', String(dz));
+      b.innerHTML = label;
+      b.disabled = disabled;
+      b.addEventListener('click', function() { S.mapZ[P.key] = zoomOf(P.key) + dz; showMap(box, P); });
+      zb.appendChild(b);
+    };
+    zbtn(T('mapZoomIn'), 1, z >= MAP_Z);
+    zbtn(T('mapZoomOut'), -1, z <= MAP_Z_MIN);
+    frame.appendChild(zb);
     box.appendChild(frame);
     var cr = document.createElement('div');
-    cr.className = 'm';
-    cr.textContent = T('mapCredit');
+    cr.className = 'm mapcr';
+    cr.innerHTML = '<span>' + T('mapCredit') + '</span><span class="msc">' + T('mapScale', { n: MAP_Z - z + 1 }) + '</span>';
     box.appendChild(cr);
   }
 
@@ -425,7 +464,7 @@ function clientMain(D) {
   function openMapBox(box, P) {
     box.innerHTML = mapBoxHtml(P);
     box.style.display = 'block';
-    showMap($('osm' + P.key), P.rec.lat, P.rec.lon);
+    showMap($('osm' + P.key), P);
     wirePad(box, P);
   }
   function closeMapBox(box, key) {
@@ -434,8 +473,38 @@ function clientMain(D) {
     box.innerHTML = '';
   }
 
+  /** 方面名の編集欄（v3.3 5.1）。上段・下段それぞれ最大 10 文字、「方面」は付けない。空欄で自動の名前に戻る */
+  function dnEditHtml(st, i) {
+    var h = '<div class="dnbox">' + '<div class="m">' + T('dnEditNote') + '</div>';
+    for (var r = 0; r < 2; r++) {
+      var d = st.dirs[r];
+      if (!d) { continue; }
+      h += '<div class="m">' + T(r === 0 ? 'rowTop' : 'rowBottom') + ' ' + esc(markText(d.mark)) +
+        ' <input type="text" class="dnin" id="dn' + i + '_' + r + '" maxlength="10" value="' + esc(d.dnSet ? d.dn : '') +
+        '" placeholder="' + esc(d.dnSet ? '' : ((S.lang === 'en' && d.dnEn) ? d.dnEn : (d.dn || ''))) + '"></div>';
+    }
+    return h + '<div class="btns"><button class="sm" data-a="dnok" data-i="' + i + '">' + T('dnOk') + '</button>' +
+      '<button class="sm" data-a="dnno" data-i="' + i + '">' + T('dnNo') + '</button></div></div>';
+  }
+  /** 編集欄の値を登録駅に書く。空欄の段は自動の名前に戻す（名前を消して補完し直す） */
+  function commitDnEdit(i) {
+    var st = S.stations[i];
+    var again = false;
+    for (var r = 0; r < 2; r++) {
+      var d = st.dirs[r], el = $('dn' + i + '_' + r);
+      if (!d || !el) { continue; }
+      var v = String(el.value || '').replace(/^\s+|\s+$/g, '').replace(/方面$/, '').substring(0, 10);
+      if (v) { d.dn = v; d.dnSet = true; delete d.dnEn; }
+      else if (d.dnSet) { delete d.dn; delete d.dnEn; delete d.dnSet; again = true; }
+    }
+    if (again) { delete st.dnTried; backfillDn(); }
+  }
+
   function onStationAction(a, i) {
     var L = S.stations;
+    if (a === 'dnedit') { S.dnEdit = (S.dnEdit === i) ? -1 : i; S.delAsk = -1; renderStations(); return; }
+    if (a === 'dnok') { commitDnEdit(i); S.dnEdit = -1; renderStations(); return; }
+    if (a === 'dnno') { S.dnEdit = -1; renderStations(); return; }
     if (a === 'map') {
       if (S.delAsk >= 0) { S.delAsk = -1; renderStations(); }   /* 確認表示は閉じる */
       var mb = $('mb' + i), btn = $('mbtn' + i);
@@ -444,9 +513,11 @@ function clientMain(D) {
       btn.textContent = T('mapClose');
       return;
     }
+    if (a === 'up' || a === 'down' || a === 'del') { S.dnEdit = -1; }
     if (a === 'up' && i > 0) { var t = L[i - 1]; L[i - 1] = L[i]; L[i] = t; S.delAsk = -1; }
     else if (a === 'down' && i < L.length - 1) { var t2 = L[i + 1]; L[i + 1] = L[i]; L[i] = t2; S.delAsk = -1; }
     else if (a === 'swap') { L[i].dirs = swap(L[i].dirs); S.delAsk = -1; }
+    else if (a === 'restore') { L[i].dirs = defaultOf(L[i].dirs); S.delAsk = -1; }
     else if (a === 'del') { S.delAsk = i; }          /* 画面内の確認表示（ブラウザの確認ダイアログは使わない） */
     else if (a === 'delok') { if (S.delAsk === i) { L.splice(i, 1); } S.delAsk = -1; }
     else if (a === 'delno') { S.delAsk = -1; }
@@ -498,15 +569,104 @@ function clientMain(D) {
     setMsg(T('searching'), 'wait');
     $('add-results').innerHTML = '';
     $('add-detail').style.display = 'none';
+    /* v3.3: 完全一致（API）と、駅索引での部分一致を両方行い、同じ駅 ID は 1 つにまとめる */
+    var pending = 2, exact = null, exactErrs = [], idxRes = null;
+    var both = function() {
+      if (--pending > 0) { return; }
+      var m = mergeResults(exact, idxRes.list, q, en);
+      onSearchDone(m.list, exactErrs, q, en, m.more, idxRes.failed);
+    };
     /* 英語は、見つからなければ別の表記（先頭の単語だけ大文字・ハイフン⇔空白）で順に探す（通信エラーのときは再試行しない） */
     var variants = en ? enVariants(q) : [q];
     function attempt(idx) {
       searchOnce(names, variants[idx], en, function(found, errs) {
         if (found.length === 0 && errs.length === 0 && idx + 1 < variants.length) { attempt(idx + 1); return; }
-        onSearchDone(found, errs, q, en);
+        exact = found; exactErrs = errs; both();
       });
     }
     attempt(0);
+    ensureIndex(names, function(entries, failed) {
+      idxRes = { list: [], failed: failed };
+      var hits = matchIndex(entries, q, en);
+      for (var i = 0; i < hits.length; i++) {
+        var e = hits[i].e;
+        idxRes.list.push({ id: e[0], nameJa: e[1], nameEn: e[2], railwayId: e[3], operatorId: e[4], tokenName: e[5],
+                           rank: hits[i].rank, fromIdx: true });
+      }
+      both();
+    });
+  }
+
+  /* ---------- 駅索引（部分一致。v3.3 3 章） ----------
+   * トークンのある接続先ごとに、初めて検索したときだけ odpt:Station.json（駅一覧のダンプ）を取得し、
+   * 駅 ID・名前・路線・事業者だけの索引に縮めて、この画面の localStorage に 21 日間保存する。生データは保存しない。 */
+  var IDX_VER = 'v1', IDX_DAYS = 21;
+  function idxKey(tn) { return 'idx:' + IDX_VER + ':' + (tn === 'DefaultApplication' ? 'public' : 'challenge'); }
+  function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { window.localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  function lsDel(k) { try { window.localStorage.removeItem(k); } catch (e) { /* 使えなくてもよい */ } }
+  /** 古い版の索引（キーの版が今と違うもの）を消す */
+  function dropOldIdx() {
+    try {
+      var ls = window.localStorage, doomed = [];
+      for (var i = 0; i < ls.length; i++) {
+        var k = ls.key(i);
+        if (k && k.indexOf('idx:') === 0 && k.indexOf('idx:' + IDX_VER + ':') !== 0) { doomed.push(k); }
+      }
+      for (var j = 0; j < doomed.length; j++) { ls.removeItem(doomed[j]); }
+    } catch (e) { /* 使えなくてもよい */ }
+  }
+  /** 保存してある索引（21 日以内）。無い・古い・壊れているときは null（古いものは消す） */
+  function idxLoad(tn) {
+    var raw = lsGet(idxKey(tn));
+    if (!raw) { return null; }
+    try {
+      var v = JSON.parse(raw);
+      var age = new Date().getTime() - v.t;
+      if (v && Array.isArray(v.d) && age >= 0 && age < IDX_DAYS * 86400000) { return v; }
+    } catch (e) { /* 下で消す */ }
+    lsDel(idxKey(tn));
+    return null;
+  }
+  function idxDrop(tn) { lsDel(idxKey(tn)); delete S.idx[tn]; }
+  function ensureIndex(names, cb) {
+    var out = [], failed = false, n = 0;
+    var next = function() {
+      if (n >= names.length) { cb(out, failed); return; }
+      var tn = names[n++];
+      var add = function(d) { for (var i = 0; i < d.length; i++) { out.push(d[i].concat([tn])); } next(); };
+      if (S.idx[tn]) { add(S.idx[tn]); return; }
+      var v = idxLoad(tn);
+      if (v) { S.idx[tn] = v.d; add(v.d); return; }
+      setMsg(T('idxLoading'), 'wait');
+      http(CFG.base[tn], 'odpt:Station.json', {}, tn, function(err, data) {
+        if (err || !Array.isArray(data)) { failed = true; next(); return; }
+        var d = buildStationIndex(data);
+        data = null;   /* 生データはすぐ捨てる */
+        S.idx[tn] = d;
+        lsSet(idxKey(tn), JSON.stringify({ t: new Date().getTime(), d: d }));   /* 保存できなければ画面の中だけで使う */
+        setMsg(T('searching'), 'wait');
+        add(d);
+      }, 60000);
+    };
+    next();
+  }
+  /** 完全一致（API）と部分一致（索引）をまとめ、並べて 30 件に切る */
+  function mergeResults(exact, part, q, en) {
+    var seen = {}, all = [];
+    for (var i = 0; i < (exact || []).length; i++) { exact[i].rank = 0; seen[exact[i].id] = true; all.push(exact[i]); }
+    for (var j = 0; j < part.length; j++) { if (!seen[part[j].id]) { seen[part[j].id] = true; all.push(part[j]); } }
+    var nm = function(c) { return en ? normEnKey(c.nameEn || c.nameJa) : normJa(c.nameJa); };
+    var dist = function(c) { return (S.here && hasNum(c.lat) && hasNum(c.lon)) ? haversineMeters(S.here.lat, S.here.lon, c.lat, c.lon) : null; };
+    for (var k = 0; k < all.length; k++) { all[k].ord = k; }
+    all.sort(function(a, b) {
+      if (a.rank !== b.rank) { return a.rank - b.rank; }
+      var da = dist(a), db = dist(b);
+      if (da !== null && db !== null && da !== db) { return da - db; }
+      return (nm(a).length - nm(b).length) || (a.ord - b.ord);
+    });
+    var MAX = 30;
+    return { list: all.slice(0, MAX), more: all.length > MAX ? all.length - MAX : 0 };
   }
 
   function searchOnce(names, q, en, cb) {
@@ -532,17 +692,22 @@ function clientMain(D) {
     })(names[i]); }
   }
 
-  function onSearchDone(found, errs, q, en) {
+  function onSearchDone(found, errs, q, en, more, idxFailed) {
     /* 同じ駅名の候補が複数の路線にあるとき、時計に路線名を出す初期値にする */
-    var rw = {}, nrw = 0;
-    for (var f = 0; f < found.length; f++) { if (!rw[found[f].railwayId]) { rw[found[f].railwayId] = true; nrw++; } }
-    for (var g = 0; g < found.length; g++) { found[g].multiLine = nrw > 1; }
+    /* v3.3: 部分一致で別の駅名も並ぶため、駅名ごとに路線の数を数える */
+    var rw = {}, nrw = {};
+    for (var f = 0; f < found.length; f++) {
+      var kf = found[f].nameJa + '|' + found[f].railwayId;
+      if (!rw[kf]) { rw[kf] = true; nrw[found[f].nameJa] = (nrw[found[f].nameJa] || 0) + 1; }
+    }
+    for (var g = 0; g < found.length; g++) { found[g].multiLine = nrw[found[g].nameJa] > 1; }
     if (found.length === 0) {
       setMsg(errs.length ? T('searchFail', { err: esc(errs.join(' / ')) }) :
              (en ? T('notFoundEn', { q: esc(q) }) : T('notFound', { q: esc(q) })), 'ng');
       return;
     }
-    setMsg(T('found', { n: found.length }), 'ok');
+    setMsg(T('found', { n: found.length }) + (more ? '<br>' + T('foundMore', { n: more }) : '') +
+           (idxFailed ? '<br><small>' + T('idxFail') + '</small>' : ''), 'ok');
     loadRailNames(found, function() { renderResults(found); });
   }
 
@@ -574,7 +739,7 @@ function clientMain(D) {
       f.railwayEn = S.railNamesEn[f.railwayId] || '';
       var okc = (typeof f.lat === 'number' && typeof f.lon === 'number');
       h += '<div class="card pick" data-i="' + i + '"><div class="t">' + esc(stName(f)) + '　' + esc(railLabel(f)) + '</div>' +
-           '<div class="m">' + (okc ? esc(distText(f.lat, f.lon)) : T('noCoord')) + '</div></div>';
+           '<div class="m">' + (okc ? esc(distText(f.lat, f.lon)) : (f.fromIdx ? '' : T('noCoord'))) + '</div></div>';
     }
     $('add-results').innerHTML = h;
     var cs = $('add-results').getElementsByClassName('pick');
@@ -583,8 +748,20 @@ function clientMain(D) {
     })(cs[k]); }
   }
 
-  /* 候補を選ぶ: 時刻表から方面と休日区分を調べる */
+  /* 候補を選ぶ: 時刻表から方面と休日区分を調べる。
+     v3.3: 索引から選んだ駅は座標を持たないため、先にその駅だけ座標を取る */
   function pickCandidate(c) {
+    if (c.fromIdx && !c.posTried) {
+      c.posTried = true;
+      setMsg(T('coordFetching'), 'wait');
+      http(CFG.base[c.tokenName], 'odpt:Station', { 'owl:sameAs': c.id }, c.tokenName, function(err, data) {
+        if (!err && data && data[0]) {
+          if (hasNum(data[0]['geo:lat']) && hasNum(data[0]['geo:long'])) { c.lat = data[0]['geo:lat']; c.lon = data[0]['geo:long']; }
+        }
+        pickCandidate(c);
+      });
+      return;
+    }
     setMsg(T('ttChecking', { name: esc(stName(c)), line: esc(railLabel(c)) }), 'wait');
     http(CFG.base[c.tokenName], 'odpt:StationTimetable', { 'odpt:station': c.id }, c.tokenName, function(err, data) {
       if (err) { setMsg(T('ttFail', { err: esc(err) }), 'ng'); return; }
@@ -613,9 +790,38 @@ function clientMain(D) {
       S.add = { cand: c, ids: ids, dirs: a.dirs, needsChoice: a.needsChoice, coordSource: apiPos ? 'api' : 'manual',
                 lat: c.lat, lon: c.lon, mapOpen: false };
       if (apiPos) { S.add.lat0 = c.lat; S.add.lon0 = c.lon; delete S.baseSrc[c.id]; }   /* 基準 = ODPT API の座標 */
-      setMsg(T('ttOk'), 'ok');
-      renderDetail();
+      /* v3.3: 方面名を求める（全方面ぶん。3 方面以上の駅はプルダウンにも使う） */
+      var add = S.add;
+      dirNamesForIds(c, ids, data, function(names) {
+        if (S.add !== add) { return; }   /* 待つ間に別の候補を選んだ */
+        add.names = names;
+        putNames(add.dirs, names);
+        setMsg(T('ttOk'), 'ok');
+        renderDetail();
+      });
     });
+  }
+
+  /** 設定画面から ODPT を引く関数（resolveDirNames に渡す） */
+  function getter(tn) { return function(ep, params, cb) { http(CFG.base[tn], ep, params, tn, cb); }; }
+  /** 方面 ID ごとの方面名 {id: {ja, en}}。2 つずつ resolveDirNames に渡す */
+  function dirNamesForIds(c, ids, tables, cb) {
+    var names = {}, k = 0;
+    var next = function() {
+      if (k >= ids.length) { cb(names); return; }
+      var pair = [{ id: ids[k], mark: 0, o: 0 }, ids[k + 1] ? { id: ids[k + 1], mark: 1, o: 1 } : null];
+      k += 2;
+      resolveDirNames(getter(c.tokenName), { id: c.id, railwayId: c.railwayId }, pair, tables, function(res) {
+        for (var r = 0; r < 2; r++) { if (pair[r] && res[r]) { names[pair[r].id] = res[r]; } }
+        next();
+      });
+    };
+    next();
+  }
+  /** 方面名を dirs に入れる（書き換え済みの段は触らない） */
+  function putNames(dirs, names) {
+    if (!names) { return; }
+    applyDirNames(dirs, [dirs[0] ? names[dirs[0].id] : null, dirs[1] ? names[dirs[1].id] : null]);
   }
 
   function blockMessage() {
@@ -630,6 +836,14 @@ function clientMain(D) {
     return T('blockTie', { up: esc(stName(up)), line: esc(railLabel(up)), m: Math.round(b.distanceM) });
   }
 
+  /** 3 方面以上の駅のプルダウンの表示（v3.3 5.5）: 「新宿方面（上り）」。方面名がなければ一般名、それも無ければ ID の末尾 */
+  function choiceLabel(A, id) {
+    var x = A.names && A.names[id];
+    var gen = genericDirName(id, S.lang) || String(id).split(':').pop();
+    var l = x ? dirLabel({ dn: x.ja, dnEn: x.en }, S.lang) : null;
+    return (l && l.long !== gen) ? T('dirOpt', { name: l.long, gen: gen }) : gen;
+  }
+
   function renderDetail() {
     var A = S.add, c = A.cand;
     var h = '<div class="card"><div class="t">' + esc(stName(c)) + '　' + esc(railLabel(c)) + '</div>';
@@ -638,14 +852,14 @@ function clientMain(D) {
     if (A.needsChoice) {
       var opt = function(sel) {
         var o = '<option value="">' + T('dirNone') + '</option>';
-        for (var i = 0; i < A.ids.length; i++) { o += '<option value="' + esc(A.ids[i]) + '"' + (sel === A.ids[i] ? ' selected' : '') + '>' + esc(A.ids[i].split(':').pop()) + '</option>'; }
+        for (var i = 0; i < A.ids.length; i++) { o += '<option value="' + esc(A.ids[i]) + '"' + (sel === A.ids[i] ? ' selected' : '') + '>' + esc(choiceLabel(A, A.ids[i])) + '</option>'; }
         return o;
       };
       h += '<div class="m">' + T('choose3') + '</div>' +
            '<div class="m">' + T('rowTop') + ' <select id="d0">' + opt(A.dirs[0] && A.dirs[0].id) + '</select></div>' +
            '<div class="m">' + T('rowBottom') + ' <select id="d1">' + opt(A.dirs[1] && A.dirs[1].id) + '</select></div>';
     } else {
-      h += '<div class="m">' + esc(dirText(A.dirs)) + '</div>';
+      h += dirLinesHtml(A.dirs);
       if (!A.dirs[0] || !A.dirs[1]) { h += '<div class="m">' + T('oneDir') + '</div>'; }
     }
     if (hasLoop(A.dirs)) { h += '<div class="m">' + T('loopHelp') + '</div>'; }
@@ -662,7 +876,7 @@ function clientMain(D) {
     $('add-detail').style.display = 'block';
 
     if (A.needsChoice) {
-      var onSel = function() { A.dirs = fromChoice($('d0').value || null, $('d1').value || null); };
+      var onSel = function() { A.dirs = fromChoice($('d0').value || null, $('d1').value || null); putNames(A.dirs, A.names); };
       $('d0').addEventListener('change', onSel); $('d1').addEventListener('change', onSel);
     }
     var readCoords = function() {
@@ -761,10 +975,37 @@ function clientMain(D) {
     };
     next();
   }
-  /** 送信する登録駅（作業用の印 enTried を除く） */
+  /* ---------- 方面名の補完（v3.3 5.2） ----------
+   * 方面名のない登録駅（v0.3.2 以前に登録した駅など）について、ODPT から方面名を求めて S.stations に書き足す。
+   * 1 駅ずつ順に。この画面を開いている間は 1 駅 1 回。保存は「保存して閉じる」で行う。 */
+  function backfillDn() {
+    if (S.dnBusy) { return; }
+    var todo = [];
+    for (var i = 0; i < S.stations.length; i++) {
+      var st = S.stations[i];
+      if (!st.dnTried && dirNameRows(st.dirs).length > 0 && tokenOf(st.tokenName)) { todo.push(st); }
+    }
+    if (todo.length === 0) { return; }
+    S.dnBusy = true;
+    var idx = 0;
+    var next = function() {
+      if (idx >= todo.length) {
+        S.dnBusy = false;
+        /* 一覧は作り直さない（開いている地図や入力欄を閉じないため）。方面の行だけ書き換える */
+        for (var k = 0; k < S.stations.length; k++) { var el = $('dl' + k); if (el) { el.innerHTML = dirLinesHtml(S.stations[k].dirs); } }
+        return;
+      }
+      var st = todo[idx++];
+      st.dnTried = true;   /* 送信時に除く */
+      resolveDirNames(getter(st.tokenName), st, st.dirs, null, function(res) { applyDirNames(st.dirs, res); next(); });
+    };
+    next();
+  }
+
+  /** 送信する登録駅（作業用の印 enTried・dnTried を除く） */
   function stationsForSave() {
     var out = JSON.parse(JSON.stringify(S.stations));
-    for (var i = 0; i < out.length; i++) { delete out[i].enTried; }
+    for (var i = 0; i < out.length; i++) { delete out[i].enTried; delete out[i].dnTried; }
     return out;
   }
 
@@ -788,6 +1029,8 @@ function clientMain(D) {
       var v = parseInt($('refresh').value, 10);
       S.refreshMin = (CFG.refreshChoices.indexOf(v) >= 0) ? v : 30;
     });
+    $('dirname').checked = S.dirName;
+    $('dirname').addEventListener('change', function() { S.dirName = $('dirname').checked; });
     $('gpsfb').checked = S.gpsFallback;
     $('gpsfb').addEventListener('change', function() { S.gpsFallback = $('gpsfb').checked; });
     $('alert').checked = S.alertOn;
@@ -830,7 +1073,29 @@ function clientMain(D) {
   }
 
   /* ---------- 接続(API) ---------- */
+  /** 検索用の駅データ（索引）の容量と取得日（v3.3 3.2 削除④） */
+  function renderIdx() {
+    var names = ['DefaultApplication', 'Challenge2026DefaultApplication'], lines = [], any = false;
+    for (var i = 0; i < names.length; i++) {
+      var raw = lsGet(idxKey(names[i]));
+      var label = T(names[i] === 'DefaultApplication' ? 'idxPublic' : 'idxChallenge');
+      if (!raw) { continue; }
+      any = true;
+      var t = 0;
+      try { t = JSON.parse(raw).t; } catch (e) { t = 0; }
+      var dt = new Date(t);
+      lines.push(T('idxState', { label: label, kb: Math.max(1, Math.round(utf8Len(raw) / 1024)),
+                                 date: dt.getFullYear() + '/' + (dt.getMonth() + 1) + '/' + dt.getDate() }));
+    }
+    $('idx-state').innerHTML = any ? lines.join('<br>') : T('idxNone');
+    $('idx-del').disabled = !any;
+  }
   function initApi() {
+    $('idx-del').addEventListener('click', function() {
+      idxDrop('DefaultApplication'); idxDrop('Challenge2026DefaultApplication');
+      renderIdx();
+      $('idx-msg').textContent = T('idxDeleted');
+    });
     $('howcopy').addEventListener('click', copyHowUrl);
     var names = ['Challenge2026DefaultApplication', 'DefaultApplication'];
     for (var i = 0; i < names.length; i++) { (function(n) {
@@ -901,16 +1166,23 @@ function clientMain(D) {
     $('add-go').addEventListener('click', doSearch);
     $('save').addEventListener('click', function() {
       commitAlertMin();   /* 欄を離れる前に保存された場合も補正してから送る */
+      if (S.dnEdit >= 0) { commitDnEdit(S.dnEdit); S.dnEdit = -1; }
+      /* v3.3: トークンを変えた接続先の駅索引は消す（別のトークンで取ったデータを使い続けない） */
+      var tns = ['Challenge2026DefaultApplication', 'DefaultApplication'];
+      for (var k = 0; k < tns.length; k++) { if (S.typed[tns[k]] && S.typed[tns[k]] !== D.tokens[tns[k]]) { idxDrop(tns[k]); } }
       close({ action: 'save', showAfterNext: S.showAfterNext, refreshMin: S.refreshMin, gpsFallback: S.gpsFallback, alertOn: S.alertOn, alertMin: S.alertMin,
+              dirName: S.dirName,
               lang: S.langSetting,
               challenge2026: S.typed.Challenge2026DefaultApplication,
               defaultApp: S.typed.DefaultApplication, stations: stationsForSave(), clearCache: S.clearCache });
     });
     $('cancel').addEventListener('click', function() { close({ action: 'cancel' }); });
     initDisplay(); initLang(); initApi(); initMaint();
+    dropOldIdx();
     applyStatic();
     show('top');
     backfillEn();
+    backfillDn();
   }
   wire();
 }

@@ -33,6 +33,12 @@
  *                                  それ以外の値・未受信は 30
  *   LANG                  int8     0=日本語 1=English（v3.0）。範囲外・欠落は保存済みの値を維持
  *   ALERT_MIN             int8     0=赤表示オフ / 1〜30=残りこの分数以下の便の数字と「分」を赤（v2.9）。範囲外は 0
+ *   UP_DIR_NAME / DOWN_DIR_NAME  cstring  方面名「長い表記\n短い表記」（v3.3。各 40 バイト以内。空 = 出さない）
+ *
+ * 方面名（v3.3 差分仕様書 5.4、D 案）:
+ *   矢印の上に Gothic 14 で出す。長い表記 → 短い表記 → 出さない の順に、左セルの幅に入る最初のもの。
+ *   環状線で方面名がないときは従来の「内回り」「外回り」。左セルの「分」は数字の右下（emery も v3.3 から）。
+ *   小画面では上段の方面名が見出し「次」と重なるため、上段に方面名を出すときは「次」を消す。
  *
  * 表示の判定（方向ごと。仕様書 §3）:
  *   左セル : 便あり → 「◯分」（0なら「まもなく」） / 便なし＋(END|LAST) → 終了（赤）
@@ -66,7 +72,7 @@
  * UP_DEPS/DOWN_DEPS: 最大8便 × 最大3桁 + 7カンマ = ~31文字 × 2方向
  * + FLAGS/STATUS/SHOW/FETCHED_AGO_SEC/STATION_NAME + ヘッダ ~150B
  * ---------------------------------------------------------------- */
-#define APPMSG_INBOX_SIZE  320
+#define APPMSG_INBOX_SIZE  400   /* v3.3: 方面名 2 つ（最大約 94 バイト）を足して 320 → 400 */
 #define APPMSG_OUTBOX_SIZE 64
 
 /* STATUS 値（JS側と共通） */
@@ -189,6 +195,7 @@ static int     s_clk_eff = 0;         /* 自動縮小後の時計の段階（保
 static char    s_station_name_buf[STATION_BUF_SIZE] = "";
 static char    s_station_disp_buf[STATION_BUF_SIZE + 4] = "";  /* 表示用（収まらないとき末尾「…」） */
 static char    s_line_name_buf[STATION_BUF_SIZE]    = "";   /* 路線名（空 = 出さない） */
+static char    s_dn[2][2][40];                               /* 方面名 [段][0=長い表記 1=短い表記]（空 = なし。v3.3） */
 static char    s_line_disp_buf[STATION_BUF_SIZE + 4] = "";  /* 表示用（収まらないとき末尾「…」） */
 
 /* フォント設定（0=既定＝仕様書 v2.6 §2 の指定） */
@@ -554,8 +561,8 @@ static void prv_new_text(TextLayer **out, Layer *root) {
 /**
  * 矢印（マーカー）を描く。limit = 矢印の右端が超えてはいけない x。
  * 収まらないときは設定値を保ったまま小さい段へ自動で落とす（最小28）。
- * 「内回り/外回り」の小さな文字は、収まるときだけ矢印の下に出す。
- * English は Outer(CW)/Inner(CCW) → Outer/Inner → 文字なし（記号のみ）の順に、収まる最初のもの（v3.0）。
+ * 方面名（v3.3）・「内回り/外回り」の小さな文字は、矢印の上に、左セルの幅に収まるときだけ出す。
+ * 長い表記 → 短い表記 → 出さない の順（English の環状線は Outer(CW)/Inner(CCW) → Outer/Inner）。
  */
 static void prv_render_arrow(int dir, int c, int limit) {
   int m = s_mark[dir];
@@ -571,12 +578,14 @@ static void prv_render_arrow(int dir, int c, int limit) {
 
   GFont g14 = fonts_get_system_font(FONT_KEY_GOTHIC_14);
   const char *lab = NULL;
+  /* 使える幅: 左セルの右端（「その次」オンなら区切り線の手前、オフなら画面の右端）。矢印の上の段なので数字とは重ならない */
+  const int llim = s_show_after_next ? DIVIDER_X - 3 : SCREEN_W - ARROW_X;
   for (int step = 0; step < 2 && !lab; step++) {
-    const char *cand = prv_mark_label(m, step);
-    if (cand && ARROW_X + prv_text_w(cand, g14) + ARROW_GAP <= limit) { lab = cand; }
+    const char *cand = s_dn[dir][0][0] ? (s_dn[dir][step][0] ? s_dn[dir][step] : NULL) : prv_mark_label(m, step);
+    if (cand && ARROW_X + prv_text_w(cand, g14) + ARROW_GAP <= llim) { lab = cand; }
   }
   if (lab) {
-    prv_put(s_arrow_sub_layer[dir], GRect(ARROW_X, c - 12 + h / 2 - 2, prv_text_w(lab, g14) + 4, 16),
+    prv_put(s_arrow_sub_layer[dir], GRect(ARROW_X, c - 12 - h / 2 - 8, prv_text_w(lab, g14) + 4, 16),
             g14, COLOR_GRAY, GTextAlignmentLeft, lab);
   } else {
     prv_hide(s_arrow_sub_layer[dir], true);
@@ -655,8 +664,8 @@ static void prv_left_minutes(int dir, int c, int rem) {
   int uh = prv_lvl_h(ul);
   prv_put(s_l_num_layer[dir], GRect(edge - 70, c + fs.dy, 70, fs.h), num_font,
           prv_rem_color(rem), GTextAlignmentRight, num_buf[dir]);
-  /* 単位の y: emery は数字の右上、小画面は見出しとの重なりを避けるため数字の右下（ベースライン付近） */
-  const int uy = SMALL_SCREEN ? (c + fs.dy + fs.h - uh - 6) : (c - 12 - uh);
+  /* 単位の y: 数字の右下（ベースライン付近）。v3.3 から emery も右下（右上は矢印の上の方面名に使う） */
+  const int uy = c + fs.dy + fs.h - uh - 6;
   prv_put(s_l_unit_layer[dir], GRect(edge + 3, uy, (w_u + 4 > 32) ? w_u + 4 : 32, uh),
           prv_lvl_font(ul), prv_rem_color(rem), GTextAlignmentLeft, unit);
 
@@ -964,6 +973,10 @@ static void prv_render_all(time_t now) {
     bool shown = prv_render_left(dir, centers[dir], elapsed);
     prv_render_right(dir, centers[dir], elapsed, shown);
   }
+  /* 小画面: 上段の方面名が見出し「次」と重なるため、出すときは「次」を消す（v3.3） */
+  if (SMALL_SCREEN && !layer_get_hidden(text_layer_get_layer(s_arrow_sub_layer[DIR_UP]))) {
+    prv_hide(s_head_next_layer, true);
+  }
   prv_render_updated();
   prv_marker_release_unused();
 }
@@ -1070,6 +1083,18 @@ static void prv_appmsg_received(DictionaryIterator *iter, void *ctx) {
   if (t) { int v = t->value->int8; s_mark[DIR_UP] = (v >= 0 && v <= 3) ? v : 0; }
   t = dict_find(iter, MESSAGE_KEY_DOWN_MARK);
   if (t) { int v = t->value->int8; s_mark[DIR_DOWN] = (v >= 0 && v <= 3) ? v : 1; }
+
+  /* 方面名「長い表記\n短い表記」（v3.3。欠落時は前の値を保つ。空文字 = 出さない） */
+  for (int d = 0; d < 2; d++) {
+    t = dict_find(iter, d == DIR_UP ? MESSAGE_KEY_UP_DIR_NAME : MESSAGE_KEY_DOWN_DIR_NAME);
+    if (!t) { continue; }
+    const char *src = t->value->cstring;
+    int nl = 0;
+    while (src[nl] && src[nl] != '\n') { nl++; }
+    prv_copy_utf8(s_dn[d][0], sizeof(s_dn[d][0]), src, nl);
+    if (src[nl] == '\n') { prv_copy_utf8(s_dn[d][1], sizeof(s_dn[d][1]), src + nl + 1, (int)strlen(src + nl + 1)); }
+    else { s_dn[d][1][0] = '\0'; }
+  }
 
   /* 便リスト＋フラグ。DEPS が来たときだけ更新する（STATUSのみの通知でデータを消さない）。
      FLAGS が欠落していたら 0（LAST=0, END=0 → データなし側に倒す） */

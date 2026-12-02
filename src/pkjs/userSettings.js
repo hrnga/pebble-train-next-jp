@@ -9,6 +9,7 @@
  *   setting:alertOn        "1"=発車が近い便を赤で表示 / "0"=しない（既定）（v2.9）
  *   setting:alertMin       赤にする残り分数 1〜30（既定 5）（v2.9）
  *   setting:lang           "auto"（既定） / "ja" / "en"（v3.0）。不正・無いときは "auto"
+ *   setting:dirName        "1"（既定）=時計に方面名を出す / "0"=出さない（v3.3）
  */
 
 'use strict';
@@ -29,6 +30,8 @@ var KEY_ALERT_MIN       = 'setting:alertMin';
 var ALERT_MIN_LO        = 1;
 var ALERT_MIN_HI        = 30;
 var DEFAULT_ALERT_MIN   = 5;
+
+var KEY_DIR_NAME        = 'setting:dirName';
 
 var KEY_LANG            = 'setting:lang';
 var LANG_CHOICES        = ['auto', 'ja', 'en'];
@@ -130,6 +133,18 @@ function gpsFallback() {
 /** @returns {boolean} */
 function setGpsFallback(enabled) { return writeRaw(KEY_GPS_FALLBACK, enabled ? '1' : '0'); }
 
+/* ---------- 時計に方面名を出す（v3.3） ---------- */
+
+/** @returns {boolean} 既定は true（出す） */
+function dirName() {
+  var v = readRaw(KEY_DIR_NAME);
+  if (v === null) { return true; }
+  return !(v === '0' || v === 'false');
+}
+
+/** @returns {boolean} */
+function setDirName(enabled) { return writeRaw(KEY_DIR_NAME, enabled ? '1' : '0'); }
+
 /* ---------- 発車が近い便を赤で表示（v2.9） ---------- */
 
 /** @returns {boolean} */
@@ -166,6 +181,9 @@ module.exports = {
   KEY_GPS_FALLBACK:        KEY_GPS_FALLBACK,
   gpsFallback:             gpsFallback,
   setGpsFallback:          setGpsFallback,
+  KEY_DIR_NAME:            KEY_DIR_NAME,
+  dirName:                 dirName,
+  setDirName:              setDirName,
   KEY_ALERT_ON:            KEY_ALERT_ON,
   DEFAULT_ALERT_ON:        DEFAULT_ALERT_ON,
   KEY_ALERT_MIN:           KEY_ALERT_MIN,

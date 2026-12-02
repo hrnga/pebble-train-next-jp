@@ -12,14 +12,25 @@ A Pebble watchapp that shows **minutes until the next trains** from your nearest
 | --- | --- | --- | --- |
 | ![](screenshots/watch_ja_next.png) | ![](screenshots/watch_en_next.png) | ![](screenshots/watch_bw_diorite.png) | ![](screenshots/settings_top_en.png) |
 
+| Stations (swapped) | Map zoom | Partial-match search | TIPS |
+| --- | --- | --- | --- |
+| ![](screenshots/settings_stations_en.png) | ![](screenshots/settings_map_zoom_en.png) | ![](screenshots/settings_search_en.png) | ![](screenshots/settings_tips_en.png) |
+
 ## Features
 - Next two departures for both directions, with "after next" column, red highlight when a train is imminent.
 - Nearest station chosen by GPS (up to 20 registered stations); falls back to the last known position (≤ 3 h) when GPS is unavailable, e.g. in a subway. Can be turned off.
-- Settings page on the phone: station registration with a map (GSI tiles), refresh interval, display options, language (auto / Japanese / English).
+- Settings page on the phone: station registration with a map (GSI tiles, 3 zoom levels) and partial-match search, refresh interval, display options, language (auto / Japanese / English).
+- Direction names ("for Shinjuku") above the arrows on the watch; swap top/bottom with a visible "(swapped)" state and a Restore button.
 - Five clock font sizes; layouts for 144x168 and 200x228 screens.
 
 ## You need an ODPT token
-This app reads timetable data from ODPT. Get your own access token at <https://developer.odpt.org/> and enter it in the phone-side settings page ("API" screen). **No token is included in this repository**, and you must follow the ODPT terms of use.
+This app reads timetable data from ODPT. Get your own access token at <https://developer.odpt.org/> and enter it in the phone-side settings page ("API" screen). **No token is included in this repository**, and you must follow the ODPT terms of use (check the conditions of the token you use, e.g. the Challenge token).
+
+## About the data (ODPT)
+- This app uses public transportation data provided by the Public Transportation Open Data Center (ODPT).
+- The accuracy and completeness of the data are not guaranteed.
+- For questions about this app, please use [GitHub Issues](https://github.com/hrnga/pebble-train-next-jp/issues). **Do not contact the railway operators or ODPT about this app.**
+- For partial-match search, the ODPT station list is downloaded to your phone, reduced to station names, and kept there for up to 21 days. It is not redistributed and is not included in this repository.
 
 ## Build
 Requires the [Pebble SDK](https://developer.repebble.com).
@@ -57,7 +68,7 @@ screenshots/     Screenshots
 
 ## Tests
 ```sh
-for f in test/test_*.js; do NODE_PATH=<node_modules with jsdom> node $f; done   # jsdom is needed by test_configPage and test_geo_search
+for f in test/test_*.js; do NODE_PATH=<node_modules with jsdom> node $f; done   # jsdom is needed by test_configPage, test_geo_search and test_dirnames_search
 cd test/c_host && gcc -std=gnu11 -w -I. harness.c -o harness && ./harness                              # emery (200x228)
 cd test/c_host && gcc -std=gnu11 -w -I. -DPBL_DISPLAY_WIDTH=144 harness.c -o harness_s && ./harness_s  # 144x168
 ```

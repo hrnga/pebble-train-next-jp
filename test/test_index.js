@@ -130,12 +130,12 @@ t('showLine=true の駅は「駅名\\n路線名」（事業者名を除く）で
   gps = { lat: 35.0, lon: 139.0 }; run();
   eq(lastData().STATION_NAME, 'TLine\n小田原線');
 });
-t('showLine 無し（v2.7 の登録駅）は駅名のみ。キーは v2.9 の 2 つだけ増える', function() {
+t('showLine 無し（v2.7 の登録駅）は駅名のみ。キーは v2.9 の 2 つ・v3.3 の 2 つ（方面名）だけ増える', function() {
   store = {}; stations.save([S1]); odptApi.setToken('x', 'DefaultApplication');
   seedCache(S1, { up: [hhmmFromNow(5)], down: [hhmmFromNow(8)] });
   gps = { lat: 35.0, lon: 139.0 }; run();
   var d = lastData(); eq(d.STATION_NAME, 'TOne');
-  eq(Object.keys(d).sort(), ['ALERT_MIN','DOWN_DEPS','DOWN_FLAGS','DOWN_MARK','FETCHED_AGO_SEC','LANG','REFRESH_MIN','SHOW_AFTER_NEXT','STATION_NAME','STATUS','UP_DEPS','UP_FLAGS','UP_MARK']);
+  eq(Object.keys(d).sort(), ['ALERT_MIN','DOWN_DEPS','DOWN_DIR_NAME','DOWN_FLAGS','DOWN_MARK','FETCHED_AGO_SEC','LANG','REFRESH_MIN','SHOW_AFTER_NEXT','STATION_NAME','STATUS','UP_DEPS','UP_DIR_NAME','UP_FLAGS','UP_MARK']);
   eq(d.REFRESH_MIN, 30); eq(d.ALERT_MIN, 0);   // v2.9: 新キー 2 つ。未設定は 30 分・赤表示オフ
   ok(d.LANG === 0 || d.LANG === 1);              // v3.0: LANG（0=日本語 1=English）
 });

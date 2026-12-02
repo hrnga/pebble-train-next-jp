@@ -36,7 +36,7 @@ void text_layer_set_text(TextLayer*, const char*); void text_layer_set_font(Text
 void text_layer_set_text_color(TextLayer*, GColor); void text_layer_set_background_color(TextLayer*, GColor);
 void text_layer_set_text_alignment(TextLayer*, GTextAlignment); void text_layer_set_overflow_mode(TextLayer*, GTextOverflowMode);
 Layer *layer_create(GRect); void layer_destroy(Layer*); void layer_add_child(Layer*, Layer*);
-void layer_set_hidden(Layer*, bool); void layer_set_frame(Layer*, GRect); GRect layer_get_bounds(const Layer*);
+void layer_set_hidden(Layer*, bool); bool layer_get_hidden(const Layer*); void layer_set_frame(Layer*, GRect); GRect layer_get_bounds(const Layer*);
 void layer_set_update_proc(Layer*, void (*)(Layer*, GContext*));
 void graphics_context_set_fill_color(GContext*, GColor); void graphics_fill_rect(GContext*, GRect, uint16_t, GCornerMask);
 GSize graphics_text_layout_get_content_size(const char*, GFont, GRect, GTextOverflowMode, GTextAlignment);
@@ -58,7 +58,7 @@ AppMessageResult app_message_open(uint32_t, uint32_t); uint32_t app_message_inbo
 AppMessageResult app_message_outbox_begin(DictionaryIterator**); AppMessageResult app_message_outbox_send(void);
 enum { MESSAGE_KEY_UP_DEPS, MESSAGE_KEY_DOWN_DEPS, MESSAGE_KEY_STATUS, MESSAGE_KEY_FETCHED_AGO_SEC,
   MESSAGE_KEY_STATION_NAME, MESSAGE_KEY_UP_FLAGS, MESSAGE_KEY_DOWN_FLAGS, MESSAGE_KEY_SHOW_AFTER_NEXT, MESSAGE_KEY_REQ_REFRESH, MESSAGE_KEY_UP_MARK, MESSAGE_KEY_DOWN_MARK,
-  MESSAGE_KEY_REFRESH_MIN, MESSAGE_KEY_ALERT_MIN, MESSAGE_KEY_LANG };
+  MESSAGE_KEY_REFRESH_MIN, MESSAGE_KEY_ALERT_MIN, MESSAGE_KEY_LANG, MESSAGE_KEY_UP_DIR_NAME, MESSAGE_KEY_DOWN_DIR_NAME };
 #define APP_LOG_LEVEL_INFO 1
 #define APP_LOG_LEVEL_WARNING 2
 #define APP_LOG(l, ...) ((void)(l))

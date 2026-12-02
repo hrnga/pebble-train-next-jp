@@ -1,7 +1,7 @@
 {
   "name": "pebble_train_next_watch",
   "author": "jumper",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "keywords": [
     "pebble-app"
   ],
@@ -40,7 +40,9 @@
       "DOWN_MARK",
       "REFRESH_MIN",
       "ALERT_MIN",
-      "LANG"
+      "LANG",
+      "UP_DIR_NAME",
+      "DOWN_DIR_NAME"
     ],
     "resources": {
       "media": [

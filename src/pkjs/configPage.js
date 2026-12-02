@@ -28,7 +28,7 @@ var client       = require('./configClient');
 var i18n         = require('./i18n');
 var geoText      = require('./geoText');
 
-var APP_VERSION = '0.3.2';
+var APP_VERSION = '0.3.3';
 
 /** トークンの取り方の案内先（ODPT 開発者サイト。会員登録に近いページ。差分仕様書 v3.2 3.5） */
 var ODPT_DEV_URL = 'https://developer.odpt.org/';
@@ -101,9 +101,14 @@ function safeJson(obj) {
 function buildClientScript(data) {
   var fns = [
     stations.haversineMeters, stations.findBlocker, stations.findShadowed,
-    stations.validateStation, stations.validateList, stations.parseImport,
+    stations.validateStation, stations.validateList, stations.parseImport, stations.normalizeStation,
     directions.kindOf, directions.markFor, directions.assign, directions.swap, directions.fromChoice,
-    geoText.tileLayout, geoText.normalizeEn, geoText.enVariants
+    /* v3.3 */
+    directions.placeDir, directions.defaultOf, directions.isDefault, directions.migrateDirs,
+    directions.genericDirName, directions.utf8Len, directions.cutUtf8, directions.dirLabel, directions.validDirName,
+    directions.terminalOf, directions.topDestination, directions.dirNameRows, directions.resolveDirNames, directions.applyDirNames,
+    geoText.tileLayout, geoText.normalizeEn, geoText.enVariants,
+    geoText.normJa, geoText.normEnKey, geoText.buildStationIndex, geoText.matchIndex
   ];
   var helperNames = {
     isNum: 'function isNum(v) { return typeof v === \'number\' && isFinite(v); }',
@@ -134,6 +139,7 @@ function buildClientData(opts) {
     refreshMin: userSettings.refreshMin(),
     alertOn: userSettings.alertOn(),
     gpsFallback: userSettings.gpsFallback(),
+    dirName: userSettings.dirName(),
     alertMin: userSettings.alertMin(),
     langSetting: userSettings.lang(),
     watchLang: (opts && typeof opts.watchLang === 'string') ? opts.watchLang : '',
@@ -206,7 +212,15 @@ var CSS =
 '.howto a.lnk{display:block;text-align:center;padding:11px;border-radius:6px;background:#2a6fdb;color:#fff;font-size:14px;text-decoration:none}' +
 '.howto .url{margin-top:6px;font-size:12px;color:#555;word-break:break-all;text-align:center;user-select:all}' +
 '.howto .warn{margin:8px 0 4px;font-size:12px;color:#8a5b00}' +
-'p.enter{margin:2px 0 10px;font-size:13px;font-weight:bold;color:#333}p.enter.need{color:#c00}';
+'p.enter{margin:2px 0 10px;font-size:13px;font-weight:bold;color:#333}p.enter.need{color:#c00}' +
+/* v3.3: 地図の縮尺ボタン・方面の 2 行・方面名の編集・TIPS */
+'.mapzoom{position:absolute;right:6px;top:6px;z-index:3;display:flex;flex-direction:column;gap:6px}' +
+'.mapzoom button.mz{width:36px;height:36px;margin:0;padding:0;border-radius:6px;background:rgba(255,255,255,.85);color:#222;font-size:22px;line-height:36px;border:1px solid #999}' +
+'.mapcr{display:flex;justify-content:space-between}.msc{color:#333}' +
+'.m.dl{font-size:13px;color:#333}' +
+'.dnbox{background:#f6f7f9;border:1px solid #d5d9df;border-radius:6px;padding:8px;margin-top:6px}.dnbox input.dnin{width:12em;display:inline-block;padding:7px;font-family:inherit}' +
+'.tips summary{font-weight:bold;font-size:15px;cursor:pointer}.tips p{margin:8px 0 0;font-size:13px;line-height:1.6;color:#333}.tips p b{display:block}' +
+'p.tipline{font-size:12px;color:#555;margin:0 0 10px}';
 
 function tokenBlock(name, titleKey, noteKey, cur) {
   return '<div class="card"><h2 data-i18n="' + titleKey + '">' + T(titleKey) + '</h2>' +
@@ -273,11 +287,15 @@ odptNoticeHtml() +
 '<button class="menu" id="go-lang">' + i('b', 'menuLang') + '<span id="sum-lang"></span></button>' +
 '<button class="menu" id="go-api">' + i('b', 'menuApi') + '<span id="sum-api"></span></button>' +
 '<button class="menu" id="go-maint">' + i('b', 'menuMaint') + '<span id="sum-maint"></span></button>' +
+/* v3.3: TIPS（折りたたみ。既定は閉じる） */
+'<details class="card tips" id="tips"><summary data-i18n="tipsTitle">' + T('tipsTitle') + '</summary>' +
+'<p>' + i('b', 'tip1Title') + i('span', 'tip1Body') + '</p><p>' + i('b', 'tip2Title') + i('span', 'tip2Body') + '</p></details>' +
 '<button id="save" data-i18n="save">' + T('save') + '</button><button class="sec" id="cancel" data-i18n="cancel">' + T('cancel') + '</button></div>' +
 
 /* ---------- 登録駅 ---------- */
 '<div id="v-stations" style="display:none">' + back() + i('h2', 'stTitle') +
 '<p class="sub">' + i('span', 'stSub') + ' <span id="st-count"></span></p>' +
+i('p', 'tip2Line', 'class="tipline"') +
 '<div id="st-list"></div>' + i('button', 'stAdd', 'id="st-add"') + '</div>' +
 
 /* ---------- 駅を追加 ---------- */
@@ -290,6 +308,8 @@ i('label', 'addLabel', 'class="l"') +
 '<div id="v-display" style="display:none">' + back() + i('h2', 'dispTitle') +
 '<div class="card"><div class="row"><div class="txt">' + i('b', 'afterTitle') + i('small', 'afterSub') + '</div>' +
 '<label class="sw" for="after"><input type="checkbox" id="after"><span class="sl"></span></label></div></div>' +
+'<div class="card"><div class="row"><div class="txt">' + i('b', 'dnTitle') + i('small', 'dnSub') + '</div>' +
+'<label class="sw" for="dirname"><input type="checkbox" id="dirname"><span class="sl"></span></label></div></div>' +
 '<div class="card">' + i('b', 'refreshTitle') +
 '<div class="inl">' + i('label', 'refreshLabel', 'for="refresh"') + '<select id="refresh">' + opt(10) + opt(15) + opt(30) + opt(60) + '</select></div>' +
 i('small', 'refreshNote') + '</div>' +
@@ -315,7 +335,9 @@ odptNoticeHtml() +
 i('p', 'apiSub', 'class="sub"') + howtoHtml(!cur2026 && !curDef) +
 '<p class="enter' + ((!cur2026 && !curDef) ? ' need' : '') + '" data-i18n="howEnter">' + T('howEnter') + '</p>' +
 tokenBlock('Challenge2026DefaultApplication', 'tok2026Title', 'tok2026Note', cur2026) +
-tokenBlock('DefaultApplication', 'tokDefTitle', 'tokDefNote', curDef) + '</div>' +
+tokenBlock('DefaultApplication', 'tokDefTitle', 'tokDefNote', curDef) +
+'<div class="card">' + i('b', 'idxTitle') + i('small', 'idxNote') + '<div class="m" id="idx-state"></div>' +
+i('button', 'idxDel', 'class="sec" id="idx-del"') + '<div class="m" id="idx-msg"></div></div></div>' +
 
 /* ---------- メンテナンス ---------- */
 '<div id="v-maint" style="display:none">' + back() + i('h2', 'maintTitle') +
@@ -395,6 +417,11 @@ function applyConfigResponse(responseStr) {
     if (am !== userSettings.alertMin()) { userSettings.setAlertMin(am); result.displayChanged = true; }
   }
 
+  /* 時計に方面名を出す（v3.3） */
+  if (typeof data.dirName === 'boolean' && data.dirName !== userSettings.dirName()) {
+    userSettings.setDirName(data.dirName); result.displayChanged = true;
+  }
+
   /* 言語（v3.0）。'auto' / 'ja' / 'en' 以外・欠落は「変更しない」 */
   if (typeof data.lang === 'string' && userSettings.LANG_CHOICES.indexOf(data.lang) >= 0 &&
       data.lang !== userSettings.lang()) {
@@ -414,6 +441,7 @@ function applyConfigResponse(responseStr) {
 
   /* 登録駅 */
   if (Array.isArray(data.stations)) {
+    for (var n = 0; n < data.stations.length; n++) { stations.normalizeStation(data.stations[n]); }   /* v3.3: o を付ける */
     var errors = stations.validateList(data.stations, cfg.STATIONS_MAX);
     if (errors.length > 0) {
       result.stationsError = errors.join(' / ');
@@ -436,6 +464,7 @@ function applyConfigResponse(responseStr) {
   /* キャッシュ: 明示の削除、またはトークン変更時（別ライセンスのデータ混在回避） */
   if (data.clearCache === true) {
     try { localStorage.removeItem(cfg.LAST_POS_KEY); } catch (eLp) { /* 無くてもよい */ }   /* 前回位置も消す（v3.2） */
+    try { localStorage.removeItem(odptApi.DN_TRIED_KEY); } catch (eDn) { /* 無くてもよい */ }   /* 方面名の補完の記録も消す（v3.3） */
   }
   if (data.clearCache === true || result.saved) {
     clearTimetableCache();

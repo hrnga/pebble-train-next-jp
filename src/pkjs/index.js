@@ -30,6 +30,8 @@
  *   REFRESH_MIN     int8     更新間隔（分）10/15/30/60。時計は前回取得からこの分数で REQ_REFRESH を送る（v2.9）
  *   ALERT_MIN       int8     0=赤表示オフ / 1〜30=残りこの分数以下の便を赤（v2.9）
  *   LANG            int8     0=日本語 / 1=English（v3.0）。STATUS のみの送信にも付ける
+ *   UP_DIR_NAME / DOWN_DIR_NAME  cstring  方面名「長い表記\n短い表記」（各 40 バイト以内）。
+ *                                名前がない段・「時計に方面名を出す」がオフのときは空文字（v3.3）
  */
 
 'use strict';
@@ -38,6 +40,7 @@ var calendarJp     = require('./calendarJp');
 var stationSelect  = require('./stationSelect');
 var nextdep        = require('./nextdep');
 var stations       = require('./stations');
+var directions     = require('./directions');
 var odptApi        = require('./odptApi');
 var configPage     = require('./configPage');
 var userSettings   = require('./userSettings');
@@ -124,7 +127,7 @@ function sendStatus(status, silent) {
  * @param {number}   upMark   上段のマーカー（0〜3）
  * @param {number}   downMark 下段のマーカー（0〜3）
  */
-function sendDepartures(up, down, stationNameJa, fetchedAgoSec, upMark, downMark) {
+function sendDepartures(up, down, stationNameJa, fetchedAgoSec, upMark, downMark, upName, downName) {
   var upStr   = up.deps.join(',');
   var downStr = down.deps.join(',');
   var upFlags   = nextdep.flagsOf(up);
@@ -151,6 +154,8 @@ function sendDepartures(up, down, stationNameJa, fetchedAgoSec, upMark, downMark
       'REFRESH_MIN': userSettings.refreshMin(),
       'ALERT_MIN': userSettings.alertMinForWatch(),
       'LANG': langForWatch(),
+      'UP_DIR_NAME': upName || '',
+      'DOWN_DIR_NAME': downName || '',
     },
     function() { console.log('[JS] sendDepartures OK'); },
     function(e) { console.error('[JS] sendDepartures FAIL: ' + JSON.stringify(e)); }
@@ -180,8 +185,12 @@ function computeAndSend(timetable, station, now, elapsedSec) {
   console.log('[JS] up='   + JSON.stringify(up));
   console.log('[JS] down=' + JSON.stringify(down));
 
-  sendDepartures(up, down, stations.watchStationName(station, currentLang()), elapsedSec,
-                 dirs[0] ? dirs[0].mark : 0, dirs[1] ? dirs[1].mark : 1);
+  /* 方面名（v3.3）。オフのときは空文字 */
+  var lang = currentLang(), showDn = userSettings.dirName();
+  sendDepartures(up, down, stations.watchStationName(station, lang), elapsedSec,
+                 dirs[0] ? dirs[0].mark : 0, dirs[1] ? dirs[1].mark : 1,
+                 showDn ? directions.watchDirName(dirs[0], lang) : '',
+                 showDn ? directions.watchDirName(dirs[1], lang) : '');
 }
 
 /**
@@ -232,6 +241,26 @@ function ensureEnglishName(station, list, done) {
     }
     done();
   });
+}
+
+/**
+ * 方面名のない登録駅（v0.3.2 以前に登録した駅など）に、ODPT から方面名を補って登録駅に書き戻す（v3.3 5.2）。
+ * 1 駅につき 1 回（通信に失敗したときは 24 時間後に再試行）。時刻の表示を待たせないよう、送信の後に裏で行い、
+ * 名前が入ったら表示中のデータを保ったまま送り直す（時計からの更新要求と同じ扱い）。
+ */
+function ensureDirNames(station, list) {
+  try {
+    if (directions.dirNameRows(station.dirs).length === 0 || odptApi.dnTriedRecently(station.id, Date.now())) { return; }
+    odptApi.markDnTried(station.id, Date.now());
+    odptApi.fetchDirNames(station, function(changed, failed) {
+      if (!changed) { console.log('[JS] direction names not available' + (failed ? ' (request failed)' : '')); return; }
+      var sv = stations.save(list);
+      console.log('[JS] direction names ' + (sv.ok ? 'saved' : 'not saved') + ' for ' + station.id);
+      if (sv.ok) { runUpdate(true); }
+    });
+  } catch (e) {
+    console.error('[JS] ensureDirNames failed: ' + e);
+  }
 }
 
 /* ----------------------------------------------------------------
@@ -337,7 +366,7 @@ function proceedWithPosition(lat, lon, list, startMs, silent) {
       loadTimetableAndSend(station, calendar, now, svcDate,
                            Math.round((Date.now() - startMs) / 1000), silent);
     };
-    ensureEnglishName(station, list, proceed);
+    ensureEnglishName(station, list, function() { proceed(); ensureDirNames(station, list); });
   } catch (ex) {
     console.error('[JS] EXCEPTION in position handler: ' + ex + ' stack=' + (ex && ex.stack));
   }

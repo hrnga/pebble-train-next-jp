@@ -10,11 +10,17 @@ A Pebble watchapp that shows the next trains from your nearest station in Japan,
 
 [English README](README.md) / 日本語（このファイル）
 
-![emery](screenshots/watch_ja_next.png) ![emery](screenshots/watch_ja_end.png)
+![emery](screenshots/watch_ja_next.png) ![emery](screenshots/watch_ja_end.png) ![emery](screenshots/watch_ja_swapped.png)
 
 ## 使うには（ODPT トークンが必要）
 
-ODPT のデータを使うため、各自で <https://developer.odpt.org/> からアクセストークンを取得し、スマホの設定画面に入力してください。このリポジトリにトークンは含まれません。
+ODPT のデータを使うため、各自で <https://developer.odpt.org/> からアクセストークンを取得し、スマホの設定画面に入力してください。このリポジトリにトークンは含まれません。ODPT の利用規約と、使うトークン（チャレンジ用など）の条件をご確認ください。
+
+## データについて（ODPT）
+- 本アプリは、公共交通オープンデータセンター（ODPT）において提供されるデータを利用しています。
+- データの正確性・完全性は保証されません。
+- 本アプリについてのお問い合わせは [GitHub の Issues](https://github.com/hrnga/pebble-train-next-jp/issues) へお願いします。**交通事業者や ODPT へは問い合わせないでください。**
+- 部分一致の検索のため、ODPT の駅一覧をスマホに取得し、駅名だけに縮めて最大 21 日保存します。再配布はせず、このリポジトリにも含めません。
 
 ## Building & running
 
@@ -42,10 +48,16 @@ pebble install --phone <ip>           # install to a paired phone
 ## 変更履歴
 変更履歴は [CHANGELOG.md](CHANGELOG.md) を参照。
 
-## v0.3.2 の主な変更
-- 設定画面の地図は国土地理院タイル（OpenStreetMap の埋め込みは Pebble アプリの制限で白紙になるため廃止）。英語の駅検索は大文字・小文字を問わない。
-- GPS が取れないとき、前回の位置（3 時間以内）で最寄り駅を決める（設定でオフ可）。「トークンの取り方」に入力の案内と URL コピー。アプリのアイコン（`resources/images/menu_icon~*.png`）。
+## v0.3.3 の主な変更
+- 時計の矢印の上に方面名（「新宿方面」など。路線の終点から自動で作成、設定で書き換え・オフ可）。左セルの「分」は数字の右下。
+- 上下入れ替え: 設定画面で矢印と方面名を 2 行で表示し「（入れ替え中）」を表示。「元に戻す」ボタン。
+- 駅登録の地図を 3 段階（z17・z16・z15）で切り替え。駅名の部分一致検索（例: 「新宿」で 西新宿・新宿三丁目）。
+- トップ画面に TIPS（ボタンの長押しで起動・同じ駅で 2 路線以上を使う方法）。
 - 詳細は [CHANGELOG.md](CHANGELOG.md)。
+
+| 登録駅（入れ替え中） | 地図の縮尺 | 部分一致 | TIPS |
+| --- | --- | --- | --- |
+| ![](screenshots/settings_stations_ja.png) | ![](screenshots/settings_map_zoom_ja.png) | ![](screenshots/settings_search_ja.png) | ![](screenshots/settings_tips_ja.png) |
 
 ## Fonts / third-party
 
@@ -78,7 +90,7 @@ screenshots/     画面キャプチャ
 ## Tests
 
 ```sh
-for f in test/test_*.js; do NODE_PATH=<jsdom のある node_modules> node $f; done   # jsdom が必要なのは test_configPage / test_geo_search（画面の操作）
+for f in test/test_*.js; do NODE_PATH=<jsdom のある node_modules> node $f; done   # jsdom が必要なのは test_configPage / test_geo_search / test_dirnames_search（画面の操作）
 cd test/c_host && gcc -std=gnu11 -w -I. harness.c -o harness && ./harness                              # emery（200x228）
 cd test/c_host && gcc -std=gnu11 -w -I. -DPBL_DISPLAY_WIDTH=144 harness.c -o harness_s && ./harness_s  # 小画面（144x168）
 for p in aplite basalt diorite flint emery; do arm-none-eabi-readelf -r build/$p/pebble-app.elf | awk '/Relocation section .\.rel\.text/,/^$/' | grep -c ABS32; done   # すべて 0
