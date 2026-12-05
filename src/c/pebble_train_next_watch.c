@@ -7,7 +7,7 @@
  */
 
 /*
- * Pebble Train Next JP - watchapp v3.2（0.3.2）。時計側の変更なし
+ * Pebble Train Next JP - watchapp v3.4（0.3.4）。v3.4 は時計側の変更なし（v3.3 で方面名の表示を追加）
  *
  * v3.0: 5 機種対応（aplite/basalt/diorite/flint=144x168、emery=200x228）、時計 5 段階、
  *       日本語/English 切替（LANG・persist 13・prv_t）、Train Next JP に改名

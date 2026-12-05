@@ -68,7 +68,7 @@ screenshots/     Screenshots
 
 ## Tests
 ```sh
-for f in test/test_*.js; do NODE_PATH=<node_modules with jsdom> node $f; done   # jsdom is needed by test_configPage, test_geo_search and test_dirnames_search
+for f in test/test_*.js; do NODE_PATH=<node_modules with jsdom> node $f; done   # jsdom is needed by test_configPage, test_geo_search, test_dirnames_search and test_two_tokens
 cd test/c_host && gcc -std=gnu11 -w -I. harness.c -o harness && ./harness                              # emery (200x228)
 cd test/c_host && gcc -std=gnu11 -w -I. -DPBL_DISPLAY_WIDTH=144 harness.c -o harness_s && ./harness_s  # 144x168
 ```

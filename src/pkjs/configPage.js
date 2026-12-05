@@ -28,7 +28,7 @@ var client       = require('./configClient');
 var i18n         = require('./i18n');
 var geoText      = require('./geoText');
 
-var APP_VERSION = '0.3.3';
+var APP_VERSION = '0.3.4';
 
 /** トークンの取り方の案内先（ODPT 開発者サイト。会員登録に近いページ。差分仕様書 v3.2 3.5） */
 var ODPT_DEV_URL = 'https://developer.odpt.org/';

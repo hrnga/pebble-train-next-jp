@@ -500,7 +500,7 @@ function resolve(get, st, d) { return new Promise(function(r) { dirs.resolveDirN
   t('English の TIPS・方面名の文言がある', function() {
     ['tip1Title', 'tip1Body', 'tip2Title', 'tip2Body', 'tip2Line', 'dnTitle', 'dnSub', 'restore', 'swapped', 'mapScale', 'idxDel'].forEach(function(k) {
       ok(i18n.STR.en[k] && i18n.STR.ja[k], k); }); });
-  t('版数 0.3.3', function() { ok(configPage.buildClientData().version === '0.3.3'); });
+  t('版数 0.3.4', function() { ok(configPage.buildClientData().version === '0.3.4'); });
 
   console.log('\n=== ' + pass + ' passed, ' + fail + ' failed ===');
   process.exit(fail === 0 ? 0 : 1);

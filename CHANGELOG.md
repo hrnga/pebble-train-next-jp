@@ -1,5 +1,10 @@
 # Changelog / 変更履歴
 
+## v0.3.4
+- **Fix: some stations could not be registered when both ODPT tokens are set.** Many stations (e.g. JR, Keio and Odakyu at Shinjuku) appear in both the public and the Challenge API, but only one of them has the location and the timetable. The settings page sometimes kept the copy without them, showing "No location" and then "No timetable data". It now merges the same station into one candidate, prefers the API that has the location, and when registering tries each API in turn until a timetable is found. / **不具合の修正**: 公共とチャレンジの両方のトークンを登録していると、両方に載っている駅（新宿の JR・京王・小田急など）が「座標なし」になり、「時刻表データがありません」で登録できないことがあった。同じ駅は 1 件にまとめて座標のある接続先を優先し、登録時は時刻表が取れる接続先を順に試すようにした。
+- Station names that differ between the two APIs (e.g. 押上〈スカイツリー前〉 / 押上) are taken from the API chosen for the candidate. / 接続先で駅名が違う駅は、代表の接続先の駅名を使う。
+- No change for users with only one token, and no change on the watch. / 片方のトークンだけの場合と、時計側は変更なし。
+
 ## v0.3.3
 - **Direction names on the watch**: a small "for Shinjuku" / 「新宿方面」 label above each arrow, made from the line's terminal station (or the most frequent destination). Falls back to the short form or hides itself when it does not fit; can be turned off in Display, and edited per station. / 時計の矢印の上に方面名（「新宿方面」など）を表示。路線の終点（なければ最も多い行先）から自動で作成。入らないときは短い表記→非表示。設定でオフ・駅ごとに書き換え可能。
 - **Swap is now visible**: in the settings page each station shows two lines (arrow + direction name) and "(swapped)"; a new **Restore** button returns to the registered order. Arrows stay ⬆ top / ⬇ bottom; loop lines (↺ ↻) work as before. / 上下入れ替えが分かるように、設定画面で矢印と方面名を 2 行で表示し「（入れ替え中）」を表示。「元に戻す」ボタンを追加。

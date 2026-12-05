@@ -587,11 +587,14 @@ function clientMain(D) {
     attempt(0);
     ensureIndex(names, function(entries, failed) {
       idxRes = { list: [], failed: failed };
-      var hits = matchIndex(entries, q, en);
+      var hits = matchIndex(entries, q, en), byId = {};
       for (var i = 0; i < hits.length; i++) {
         var e = hits[i].e;
-        idxRes.list.push({ id: e[0], nameJa: e[1], nameEn: e[2], railwayId: e[3], operatorId: e[4], tokenName: e[5],
-                           rank: hits[i].rank, fromIdx: true });
+        /* v3.4（F6）: 同じ駅 ID の索引の項目は 1 件にまとめ、接続先を srcs に足す（代表は既定の順で最初） */
+        if (byId[e[0]]) { if (!hasSrc(byId[e[0]].srcs, e[5])) { byId[e[0]].srcs.push({ tn: e[5] }); } continue; }
+        byId[e[0]] = { id: e[0], nameJa: e[1], nameEn: e[2], railwayId: e[3], operatorId: e[4], tokenName: e[5],
+                       rank: hits[i].rank, fromIdx: true, srcs: [{ tn: e[5] }] };
+        idxRes.list.push(byId[e[0]]);
       }
       both();
     });
@@ -654,8 +657,13 @@ function clientMain(D) {
   /** 完全一致（API）と部分一致（索引）をまとめ、並べて 30 件に切る */
   function mergeResults(exact, part, q, en) {
     var seen = {}, all = [];
-    for (var i = 0; i < (exact || []).length; i++) { exact[i].rank = 0; seen[exact[i].id] = true; all.push(exact[i]); }
-    for (var j = 0; j < part.length; j++) { if (!seen[part[j].id]) { seen[part[j].id] = true; all.push(part[j]); } }
+    for (var i = 0; i < (exact || []).length; i++) { exact[i].rank = 0; seen[exact[i].id] = exact[i]; all.push(exact[i]); }
+    for (var j = 0; j < part.length; j++) {
+      var s = seen[part[j].id];
+      if (!s) { seen[part[j].id] = part[j]; all.push(part[j]); continue; }
+      /* v3.4（F6）: 完全一致の候補に、部分一致にしかない接続先を足す */
+      for (var p = 0; p < part[j].srcs.length; p++) { if (!hasSrc(s.srcs, part[j].srcs[p].tn)) { s.srcs.push({ tn: part[j].srcs[p].tn }); } }
+    }
     var nm = function(c) { return en ? normEnKey(c.nameEn || c.nameJa) : normJa(c.nameJa); };
     var dist = function(c) { return (S.here && hasNum(c.lat) && hasNum(c.lon)) ? haversineMeters(S.here.lat, S.here.lon, c.lat, c.lon) : null; };
     for (var k = 0; k < all.length; k++) { all[k].ord = k; }
@@ -669,27 +677,50 @@ function clientMain(D) {
     return { list: all.slice(0, MAX), more: all.length > MAX ? all.length - MAX : 0 };
   }
 
+  /* v3.4（F6）: 全部の接続先の応答を待ってから、接続先の既定の順（公共 → チャレンジ）でまとめる。応答の順には依存しない */
   function searchOnce(names, q, en, cb) {
-    var pending = names.length, found = [], seen = {}, errs = [];
+    var pending = names.length, byTn = {}, errs = [];
     var params = {};
     params[en ? 'odpt:stationTitle.en' : 'dc:title'] = q;
     for (var i = 0; i < names.length; i++) { (function(tn) {
       http(CFG.base[tn], 'odpt:Station', params, tn, function(err, data) {
         if (err) { errs.push(err); }
-        else if (data && data.length) {
-          for (var j = 0; j < data.length; j++) {
-            var d = data[j], id = d['owl:sameAs'];
-            if (!id || seen[id]) { continue; }
-            seen[id] = true;
-            var ttl = d['odpt:stationTitle'];
-            found.push({ id: id, nameJa: d['dc:title'] || (ttl && ttl.ja) || q, nameEn: (ttl && typeof ttl.en === 'string') ? ttl.en : '',
-                         railwayId: d['odpt:railway'] || '', operatorId: d['odpt:operator'] || '',
-                         lat: d['geo:lat'], lon: d['geo:long'], tokenName: tn });
-          }
-        }
-        if (--pending === 0) { cb(found, errs); }
+        else { byTn[tn] = data || []; }
+        if (--pending === 0) { cb(mergeSources(names, byTn, q), errs); }
       });
     })(names[i]); }
+  }
+  function hasPos(o) { return hasNum(o.lat) && hasNum(o.lon); }
+  function hasSrc(srcs, tn) { for (var i = 0; i < srcs.length; i++) { if (srcs[i].tn === tn) { return true; } } return false; }
+  /**
+   * v3.4（F6・Q67・Q71）: 同じ駅 ID は 1 件にまとめる。代表（接続先・座標・駅名）は、座標のある最初の接続先、
+   * どれにも無ければ既定の順で最初の接続先。srcs = その駅 ID を返したすべての接続先（代表が先頭。画面の中だけで使う）
+   */
+  function mergeSources(names, byTn, q) {
+    var found = [], byId = {};
+    for (var i = 0; i < names.length; i++) {
+      var tn = names[i], data = byTn[tn] || [];
+      for (var j = 0; j < data.length; j++) {
+        var d = data[j], id = d['owl:sameAs'];
+        if (!id) { continue; }
+        var ttl = d['odpt:stationTitle'];
+        var c = { id: id, nameJa: d['dc:title'] || (ttl && ttl.ja) || q, nameEn: (ttl && typeof ttl.en === 'string') ? ttl.en : '',
+                  railwayId: d['odpt:railway'] || '', operatorId: d['odpt:operator'] || '',
+                  lat: d['geo:lat'], lon: d['geo:long'], tokenName: tn };
+        var src = { tn: tn, lat: c.lat, lon: c.lon };
+        var cur = byId[id];
+        if (!cur) { c.srcs = [src]; byId[id] = c; found.push(c); continue; }
+        if (hasSrc(cur.srcs, tn)) { continue; }
+        if (!hasPos(cur) && hasPos(c)) {   /* 座標のある接続先を代表にする（並びの位置は変えない） */
+          var keys = ['nameJa', 'nameEn', 'railwayId', 'operatorId', 'lat', 'lon', 'tokenName'];
+          for (var k = 0; k < keys.length; k++) { cur[keys[k]] = c[keys[k]]; }
+          cur.srcs.unshift(src);
+        } else {
+          cur.srcs.push(src);
+        }
+      }
+    }
+    return found;
   }
 
   function onSearchDone(found, errs, q, en, more, idxFailed) {
@@ -749,56 +780,91 @@ function clientMain(D) {
   }
 
   /* 候補を選ぶ: 時刻表から方面と休日区分を調べる。
-     v3.3: 索引から選んだ駅は座標を持たないため、先にその駅だけ座標を取る */
+     v3.3: 索引から選んだ駅は座標を持たないため、先にその駅だけ座標を取る
+     v3.4（F7）: 座標はほかの接続先からも補い、時刻表は srcs の順に、取れた接続先で登録する */
+  var pickSeq = 0;   /* 選んだ回ごとの番号。古い回の応答は捨てる */
+  function srcsOf(c) { return (c.srcs && c.srcs.length) ? c.srcs : [{ tn: c.tokenName, lat: c.lat, lon: c.lon }]; }
   function pickCandidate(c) {
-    if (c.fromIdx && !c.posTried) {
-      c.posTried = true;
-      setMsg(T('coordFetching'), 'wait');
-      http(CFG.base[c.tokenName], 'odpt:Station', { 'owl:sameAs': c.id }, c.tokenName, function(err, data) {
-        if (!err && data && data[0]) {
-          if (hasNum(data[0]['geo:lat']) && hasNum(data[0]['geo:long'])) { c.lat = data[0]['geo:lat']; c.lon = data[0]['geo:long']; }
-        }
-        pickCandidate(c);
-      });
-      return;
+    var seq = ++pickSeq, srcs = srcsOf(c);
+    for (var i = 0; i < srcs.length && !hasPos(c); i++) {
+      if (hasPos(srcs[i])) { c.lat = srcs[i].lat; c.lon = srcs[i].lon; }
     }
+    if (hasPos(c) || !c.fromIdx || c.posTried) { checkTimetable(c, seq); return; }
+    c.posTried = true;
+    setMsg(T('coordFetching'), 'wait');
+    var k = 0;
+    var nextPos = function() {
+      if (seq !== pickSeq) { return; }
+      if (k >= srcs.length) { checkTimetable(c, seq); return; }
+      var s = srcs[k++];
+      http(CFG.base[s.tn], 'odpt:Station', { 'owl:sameAs': c.id }, s.tn, function(err, data) {
+        if (seq !== pickSeq) { return; }
+        if (!err && data && data[0] && hasNum(data[0]['geo:lat']) && hasNum(data[0]['geo:long'])) {
+          s.lat = c.lat = data[0]['geo:lat']; s.lon = c.lon = data[0]['geo:long'];
+          checkTimetable(c, seq);
+          return;
+        }
+        nextPos();
+      });
+    };
+    nextPos();
+  }
+
+  /** v3.4（F7・Q68）: srcs の順に時刻表を問い合わせ、1 件以上返った接続先を採用する。0 件・通信エラーは次へ */
+  function checkTimetable(c, seq) {
     setMsg(T('ttChecking', { name: esc(stName(c)), line: esc(railLabel(c)) }), 'wait');
-    http(CFG.base[c.tokenName], 'odpt:StationTimetable', { 'odpt:station': c.id }, c.tokenName, function(err, data) {
-      if (err) { setMsg(T('ttFail', { err: esc(err) }), 'ng'); return; }
-      if (!data || data.length === 0) { setMsg(T('ttNone'), 'ng'); return; }
-      var ids = [], cals = {};
-      for (var i = 0; i < data.length; i++) {
-        var d = data[i]['odpt:railDirection'];
-        if (d && ids.indexOf(d) < 0) { ids.push(d); }
-        if (data[i]['odpt:calendar']) { cals[data[i]['odpt:calendar']] = true; }
-      }
-      var missing = [];
-      var cats = ['weekday', 'saturday', 'holiday'], catKey = { weekday: 'catWeekday', saturday: 'catSat', holiday: 'catHol' };
-      for (var k = 0; k < cats.length; k++) {
-        var okcat = false;
-        for (var m = 0; m < CFG.calendarIds[cats[k]].length; m++) { if (cals[CFG.calendarIds[cats[k]][m]]) { okcat = true; } }
-        if (!okcat) { missing.push(T(catKey[cats[k]])); }
-      }
-      if (ids.length === 0) { setMsg(T('noDirs'), 'ng'); return; }
-      if (missing.length) {
-        setMsg(T('missingCal', { cats: esc(missing.join(T('catSep'))) }), 'ng');
+    var srcs = srcsOf(c), k = 0, firstErr = null;
+    var next = function() {
+      if (seq !== pickSeq) { return; }
+      if (k >= srcs.length) {
+        if (firstErr) { setMsg(T('ttFail', { err: esc(firstErr) }), 'ng'); } else { setMsg(T('ttNone'), 'ng'); }
         return;
       }
-      var a = assign(ids);
-      var apiPos = hasNum(c.lat) && hasNum(c.lon);
-      /* 別の候補（路線）を選んだら地図欄は閉じた状態から（mapOpen=false） */
-      S.add = { cand: c, ids: ids, dirs: a.dirs, needsChoice: a.needsChoice, coordSource: apiPos ? 'api' : 'manual',
-                lat: c.lat, lon: c.lon, mapOpen: false };
-      if (apiPos) { S.add.lat0 = c.lat; S.add.lon0 = c.lon; delete S.baseSrc[c.id]; }   /* 基準 = ODPT API の座標 */
-      /* v3.3: 方面名を求める（全方面ぶん。3 方面以上の駅はプルダウンにも使う） */
-      var add = S.add;
-      dirNamesForIds(c, ids, data, function(names) {
-        if (S.add !== add) { return; }   /* 待つ間に別の候補を選んだ */
-        add.names = names;
-        putNames(add.dirs, names);
-        setMsg(T('ttOk'), 'ok');
-        renderDetail();
+      var tn = srcs[k++].tn;
+      http(CFG.base[tn], 'odpt:StationTimetable', { 'odpt:station': c.id }, tn, function(err, data) {
+        if (seq !== pickSeq) { return; }
+        if (err) { if (!firstErr) { firstErr = err; } next(); return; }
+        if (!data || data.length === 0) { next(); return; }
+        c.tokenName = tn;   /* 登録・方面名はこの接続先 */
+        onTimetable(c, data);
       });
+    };
+    next();
+  }
+
+  function onTimetable(c, data) {
+    var ids = [], cals = {};
+    for (var i = 0; i < data.length; i++) {
+      var d = data[i]['odpt:railDirection'];
+      if (d && ids.indexOf(d) < 0) { ids.push(d); }
+      if (data[i]['odpt:calendar']) { cals[data[i]['odpt:calendar']] = true; }
+    }
+    var missing = [];
+    var cats = ['weekday', 'saturday', 'holiday'], catKey = { weekday: 'catWeekday', saturday: 'catSat', holiday: 'catHol' };
+    for (var k = 0; k < cats.length; k++) {
+      var okcat = false;
+      for (var m = 0; m < CFG.calendarIds[cats[k]].length; m++) { if (cals[CFG.calendarIds[cats[k]][m]]) { okcat = true; } }
+      if (!okcat) { missing.push(T(catKey[cats[k]])); }
+    }
+    if (ids.length === 0) { setMsg(T('noDirs'), 'ng'); return; }
+    if (missing.length) {
+      setMsg(T('missingCal', { cats: esc(missing.join(T('catSep'))) }), 'ng');
+      return;
+    }
+    var a = assign(ids);
+    var apiPos = hasNum(c.lat) && hasNum(c.lon);
+    /* 別の候補（路線）を選んだら地図欄は閉じた状態から（mapOpen=false） */
+    S.add = { cand: c, ids: ids, dirs: a.dirs, needsChoice: a.needsChoice, coordSource: apiPos ? 'api' : 'manual',
+              lat: c.lat, lon: c.lon, mapOpen: false };
+    if (apiPos) { S.add.lat0 = c.lat; S.add.lon0 = c.lon; delete S.baseSrc[c.id]; }   /* 基準 = ODPT API の座標 */
+    /* v3.3: 方面名を求める（全方面ぶん。3 方面以上の駅はプルダウンにも使う） */
+    var add = S.add;
+    dirNamesForIds(c, ids, data, function(names) {
+      if (S.add !== add) { return; }   /* 待つ間に別の候補を選んだ */
+      add.names = names;
+      putNames(add.dirs, names);
+      setMsg(T('ttOk'), 'ok');
+      renderDetail();
     });
   }
 
